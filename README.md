@@ -1,5 +1,7 @@
 # automation-starter-kits
 
+[![CI](https://github.com/AugustusTheGuy/automation-starter-kits/actions/workflows/ci.yml/badge.svg)](https://github.com/AugustusTheGuy/automation-starter-kits/actions/workflows/ci.yml)
+
 Small, self-contained automation tools — Python, an Anchor (Solana) program and a TypeScript wallet page — built with a focus on safe defaults: dry-run first, kill switches, read-only chain access, and no private keys in code.
 
 ## Highlights (verified locally, 2026-11-12)
@@ -21,6 +23,16 @@ Small, self-contained automation tools — Python, an Anchor (Solana) program an
 | [`solana-watch-registry/`](solana-watch-registry) | Anchor program that stores watch targets. `alert.py --registry` reads them. `app/` is a devnet page that simulates before sign. | Anchor 0.32, Vite, TypeScript |
 | [`java-relay/`](java-relay) | Spring Boot port of the webhook relay: size limit, JSON object check, JSON-lines log, health, Actuator, KILL file. | Java 21, Maven |
 | [`solana-wallet-alerts-rs/`](solana-wallet-alerts-rs) | Rust port of the watch alerter, including `--registry`. Read-only RPC client. No key. | Rust, tokio, reqwest |
+
+<!-- skills-index:start -->
+## Demonstration builds (December 2026)
+
+Added in December 2026 as demonstrations of specific skills. Each folder's README lists what was run and the measured results. None of these have production users.
+
+| Skill | Where | What it shows |
+|---|---|---|
+| CI/CD (GitHub Actions) | [`.github/workflows/`](.github/workflows) | `ci.yml` runs Python (unittest + pytest), Rust (`cargo test`), Java (`mvn test`), TypeScript (`tsc` + `vitest`) and a Docker build + smoke test of `java-relay`; `release.yml` pushes images to GHCR on a `v*` tag with the built-in `GITHUB_TOKEN`. Validated with `actionlint` 1.7.12. |
+<!-- skills-index:end -->
 
 None of the Solana tools hold, ask for, or sign with a private key. They read public chain data only.
 

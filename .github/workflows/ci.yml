@@ -247,3 +247,15 @@ jobs:
         with:
           name: relaykit-dist
           path: relaykit-cli/dist/
+
+  solidity:
+    name: Solidity (Foundry) — evm-watch-registry
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: evm-watch-registry
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: forge fmt --check
+      - run: forge test -vv

@@ -168,3 +168,36 @@ jobs:
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+
+  k8s-kind:
+    name: Kubernetes (Helm on kind) — go-relay
+    runs-on: ubuntu-latest
+    needs: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint and validate chart
+        run: |
+          helm lint go-relay/deploy/helm/go-relay
+          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.6.7
+          helm template demo go-relay/deploy/helm/go-relay | "$(go env GOPATH)/bin/kubeconform" -strict -summary -
+      - name: Build image
+        run: docker build -t go-relay:kind go-relay
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: relay
+      - name: Load image and install chart
+        run: |
+          kind load docker-image go-relay:kind --name relay
+          helm install demo go-relay/deploy/helm/go-relay --set image.repository=go-relay --set image.tag=kind --set image.pullPolicy=Never --wait --timeout 120s
+          kubectl rollout status deploy/demo-go-relay --timeout=120s
+      - name: Smoke test through the Service
+        run: |
+          kubectl port-forward svc/demo-go-relay 18080:80 &
+          for i in $(seq 1 30); do curl -fsS localhost:18080/health && break; sleep 1; done
+          curl -fsS -XPOST localhost:18080/ -H 'Idempotency-Key: kind-1' -d '{"text":"kind"}' | grep -q '"echo":"kind"'
+          curl -fsS -D - -o /dev/null -XPOST localhost:18080/ -H 'Idempotency-Key: kind-1' -d '{"text":"kind"}' | grep -qi 'Idempotent-Replay: true'
+          curl -fsS localhost:18080/metrics | grep 'relay_idempotent_replays_total 1'
+      - name: Debug on failure
+        if: failure()
+        run: kubectl get all -A; kubectl describe pods; kubectl logs deploy/demo-go-relay || true

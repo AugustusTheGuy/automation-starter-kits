@@ -37,3 +37,13 @@ Table-driven tests cover body validation, the 413 limit, KILL, bearer token, six
 - `go test -race -cover ./relay`: 12 test functions plus subtests, all passing; 88.1% statement coverage of the `relay` package.
 - Local run of the binary with `RELAY_HMAC_SECRET` set, checked with curl: `/health` 200; a signed POST with `Idempotency-Key: evt-1` returned 200; the same request again returned 200 with `Idempotent-Replay: true`; an unsigned POST returned 401 `bad signature`; `/metrics` then showed 3 requests, 1 accepted, 1 rejected, 1 replay.
 - The Docker image was not built on that box (no Docker there). CI builds it and smoke-tests it (`.github/workflows/ci.yml`, job `go`).
+
+## Kubernetes
+
+- Helm chart: [`deploy/helm/go-relay/`](deploy/helm/go-relay) — Deployment (non-root UID 65532, read-only root filesystem, all capabilities dropped, seccomp RuntimeDefault, readiness/liveness on `/health`, `emptyDir` for the log), Service, ConfigMap, optional `existingSecret` for `RELAY_HMAC_SECRET`/`RELAY_TOKEN`, Prometheus scrape annotations, config-checksum rollout.
+- Plain manifests: [`deploy/k8s/go-relay.yaml`](deploy/k8s/go-relay.yaml), rendered from the chart.
+- CI job `k8s-kind` builds the image, creates a kind cluster, installs the chart, waits for rollout, and smoke-tests health, POST, idempotent replay and metrics through the Service.
+
+The idempotency store is in memory per pod, so with more than one replica a repeated key can land on a different pod. A shared store (e.g. Redis or Postgres) would be needed before scaling out.
+
+Measured on the box (2026-12-14): `helm lint` (Helm 3.16.4) 0 failures; `kubeconform -strict` 3 of 3 resources valid, both with and without `existingSecret`. No cluster was run on the box (no Docker); the kind deployment runs only in CI.

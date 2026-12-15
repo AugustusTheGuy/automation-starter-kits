@@ -1,0 +1,4 @@
+go-relay is installed.
+  kubectl port-forward svc/{{ include "go-relay.fullname" . }} 8080:{{ .Values.service.port }}
+  curl localhost:8080/health
+The image is distroless (no shell), so to stop traffic scale the Deployment to 0 rather than creating the KILL file.

@@ -1,0 +1,1 @@
+The wallet watcher reads public Solana addresses over RPC and never opens a keypair. Alerts are sent to Telegram for new signatures. The MIN_SOL filter skips transfers below a minimum amount. Seen signatures are stored for 7 days.

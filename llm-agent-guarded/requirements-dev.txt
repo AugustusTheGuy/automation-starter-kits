@@ -3,4 +3,5 @@ pydantic>=2
 fastapi>=0.110
 prometheus-client>=0.20
 uvicorn>=0.29
+slack_bolt>=1.21
 pytest>=8

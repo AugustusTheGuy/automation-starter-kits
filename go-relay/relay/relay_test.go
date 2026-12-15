@@ -1,0 +1,279 @@
+package relay
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func noSleep(context.Context, time.Duration) error { return nil }
+
+func newTest(t *testing.T, mod func(*Config)) (*Server, Config) {
+	t.Helper()
+	d := t.TempDir()
+	cfg := Config{OutPath: filepath.Join(d, "runs.jsonl"), KillPath: filepath.Join(d, "KILL"),
+		Retry: RetryPolicy{MaxAttempts: 3, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, Sleep: noSleep}}
+	if mod != nil {
+		mod(&cfg)
+	}
+	return New(cfg), cfg
+}
+
+func do(h http.Handler, method, body string, hdr map[string]string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "/", strings.NewReader(body))
+	for k, v := range hdr {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func rows(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var out []map[string]any
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		var m map[string]any
+		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestPostValidation(t *testing.T) {
+	cases := []struct {
+		name, body string
+		code       int
+		errMsg     string
+	}{
+		{"object", `{"text":"hi"}`, 200, ""},
+		{"empty body is {}", "", 200, ""},
+		{"invalid json", "not json", 400, "invalid json"},
+		{"array", "[1,2]", 400, "json object required"},
+		{"string", `"x"`, 400, "json object required"},
+		{"trailing data", `{"a":1}{"b":2}`, 400, "invalid json"},
+		{"too large", `{"text":"` + strings.Repeat("a", MaxBody) + `"}`, 413, "body too large"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newTest(t, nil)
+			w := do(s, "POST", tc.body, nil)
+			if w.Code != tc.code {
+				t.Fatalf("code %d want %d: %s", w.Code, tc.code, w.Body)
+			}
+			if tc.errMsg != "" && !strings.Contains(w.Body.String(), tc.errMsg) {
+				t.Fatalf("body %s missing %q", w.Body, tc.errMsg)
+			}
+		})
+	}
+}
+
+func TestEchoTruncatedAndLogged(t *testing.T) {
+	s, cfg := newTest(t, nil)
+	w := do(s, "POST", `{"text":"`+strings.Repeat("é", 300)+`"}`, nil)
+	if w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	r := rows(t, cfg.OutPath)
+	if len(r) != 1 || len([]rune(r[0]["echo"].(string))) != 200 {
+		t.Fatalf("rows %v", r)
+	}
+}
+
+func TestHealthAndKill(t *testing.T) {
+	s, cfg := newTest(t, nil)
+	if w := do(s, "GET", "", nil); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	os.WriteFile(cfg.KillPath, nil, 0o644)
+	for _, m := range []string{"GET", "POST"} {
+		if w := do(s, m, "{}", nil); w.Code != 503 {
+			t.Fatalf("%s: %d", m, w.Code)
+		}
+	}
+	if len(rows(t, cfg.OutPath)) != 0 {
+		t.Fatal("killed relay wrote a row")
+	}
+}
+
+func TestBearerToken(t *testing.T) {
+	s, _ := newTest(t, func(c *Config) { c.Token = "t0k" })
+	if w := do(s, "POST", "{}", nil); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	if w := do(s, "POST", "{}", map[string]string{"Authorization": "Bearer wrong"}); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	if w := do(s, "POST", "{}", map[string]string{"Authorization": "Bearer t0k"}); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+}
+
+func TestHMAC(t *testing.T) {
+	const secret = "test-secret"
+	s, _ := newTest(t, func(c *Config) { c.HMACSecret = secret })
+	body := `{"text":"signed"}`
+	cases := []struct {
+		name, sig string
+		code      int
+	}{
+		{"valid", Sign(secret, []byte(body)), 200},
+		{"missing", "", 401},
+		{"wrong secret", Sign("other", []byte(body)), 401},
+		{"tampered body sig", Sign(secret, []byte(body+" ")), 401},
+		{"no prefix", strings.TrimPrefix(Sign(secret, []byte(body)), "sha256="), 401},
+		{"not hex", "sha256=zz", 401},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if w := do(s, "POST", body, map[string]string{SignatureHeader: tc.sig}); w.Code != tc.code {
+				t.Fatalf("code %d want %d", w.Code, tc.code)
+			}
+		})
+	}
+}
+
+func TestIdempotencyReplay(t *testing.T) {
+	s, cfg := newTest(t, nil)
+	h := map[string]string{"Idempotency-Key": "evt-1"}
+	a := do(s, "POST", `{"text":"first"}`, h)
+	b := do(s, "POST", `{"text":"second"}`, h)
+	if a.Code != 200 || b.Code != 200 || a.Body.String() != b.Body.String() {
+		t.Fatalf("a=%d %s b=%d %s", a.Code, a.Body, b.Code, b.Body)
+	}
+	if b.Header().Get("Idempotent-Replay") != "true" {
+		t.Fatal("missing replay header")
+	}
+	if n := len(rows(t, cfg.OutPath)); n != 1 {
+		t.Fatalf("logged %d rows, want 1", n)
+	}
+	if c := do(s, "POST", `{"text":"x"}`, map[string]string{"Idempotency-Key": "evt-2"}); c.Code != 200 || c.Header().Get("Idempotent-Replay") != "" {
+		t.Fatal("different key replayed")
+	}
+}
+
+func TestIdempotencyTTLAndEviction(t *testing.T) {
+	s, cfg := newTest(t, func(c *Config) { c.IdemTTL = time.Minute; c.IdemMax = 2 })
+	now := time.Unix(1_800_000_000, 0)
+	s.now = func() time.Time { return now }
+	do(s, "POST", "{}", map[string]string{"Idempotency-Key": "k"})
+	now = now.Add(2 * time.Minute)
+	if w := do(s, "POST", "{}", map[string]string{"Idempotency-Key": "k"}); w.Header().Get("Idempotent-Replay") != "" {
+		t.Fatal("expired key replayed")
+	}
+	for _, k := range []string{"a", "b", "c"} {
+		now = now.Add(time.Second)
+		do(s, "POST", "{}", map[string]string{"Idempotency-Key": k})
+	}
+	if len(s.idem) > 2 {
+		t.Fatalf("map grew to %d", len(s.idem))
+	}
+	if n := len(rows(t, cfg.OutPath)); n != 5 {
+		t.Fatalf("rows %d", n)
+	}
+}
+
+func TestForwardRetriesThenSucceeds(t *testing.T) {
+	var hits atomic.Int32
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) < 3 {
+			w.WriteHeader(503)
+			return
+		}
+		if r.Header.Get("Idempotency-Key") != "fw-1" {
+			t.Errorf("idempotency key not forwarded")
+		}
+		w.WriteHeader(200)
+	}))
+	defer down.Close()
+	s, cfg := newTest(t, func(c *Config) { c.ForwardURL = down.URL })
+	w := do(s, "POST", `{"text":"go"}`, map[string]string{"Idempotency-Key": "fw-1"})
+	if w.Code != 200 || hits.Load() != 3 {
+		t.Fatalf("code %d hits %d", w.Code, hits.Load())
+	}
+	r := rows(t, cfg.OutPath)
+	if r[0]["attempts"].(float64) != 3 || r[0]["forwarded"] != true {
+		t.Fatalf("row %v", r[0])
+	}
+	// replay must not forward again
+	do(s, "POST", `{"text":"go"}`, map[string]string{"Idempotency-Key": "fw-1"})
+	if hits.Load() != 3 {
+		t.Fatal("replay forwarded again")
+	}
+}
+
+func TestForwardGivesUp(t *testing.T) {
+	var hits atomic.Int32
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); w.WriteHeader(500) }))
+	defer down.Close()
+	s, cfg := newTest(t, func(c *Config) { c.ForwardURL = down.URL })
+	if w := do(s, "POST", "{}", nil); w.Code != 502 {
+		t.Fatal(w.Code)
+	}
+	if hits.Load() != 3 {
+		t.Fatalf("hits %d want 3", hits.Load())
+	}
+	if r := rows(t, cfg.OutPath); r[0]["ok"] != false {
+		t.Fatalf("failure row not logged: %v", r)
+	}
+}
+
+func TestForwardNoRetryOn4xx(t *testing.T) {
+	var hits atomic.Int32
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); w.WriteHeader(422) }))
+	defer down.Close()
+	s, _ := newTest(t, func(c *Config) { c.ForwardURL = down.URL })
+	if w := do(s, "POST", "{}", nil); w.Code != 502 || hits.Load() != 1 {
+		t.Fatalf("code %d hits %d", w.Code, hits.Load())
+	}
+}
+
+func TestRetryBackoffAndContext(t *testing.T) {
+	p := RetryPolicy{MaxAttempts: 5, BaseDelay: 100 * time.Millisecond, MaxDelay: 300 * time.Millisecond}
+	want := []time.Duration{100, 200, 300, 300}
+	for i, w := range want {
+		if got := p.Backoff(i + 1); got != w*time.Millisecond {
+			t.Fatalf("backoff(%d)=%v want %v", i+1, got, w*time.Millisecond)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	n, err := Do(ctx, p, func() error { return errors.New("boom") })
+	if n != 1 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	s, _ := newTest(t, nil)
+	do(s, "POST", "{}", nil)
+	do(s, "POST", "bad", nil)
+	r := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	for _, want := range []string{"relay_post_requests_total 2", "relay_accepted_total 1", "relay_rejected_total 1"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("metrics missing %q:\n%s", want, w.Body)
+		}
+	}
+}

@@ -32,6 +32,7 @@ Added in December 2026 as demonstrations of specific skills. Each folder's READM
 | Skill | Where | What it shows |
 |---|---|---|
 | CI/CD (GitHub Actions) | [`.github/workflows/`](.github/workflows) | `ci.yml` runs Python (unittest + pytest), Rust (`cargo test`), Java (`mvn test`), TypeScript (`tsc` + `vitest`) and a Docker build + smoke test of `java-relay`; `release.yml` pushes images to GHCR on a `v*` tag with the built-in `GITHUB_TOKEN`. Validated with `actionlint` 1.7.12. |
+| Go | [`go-relay/`](go-relay) | Standard-library Go port of the webhook relay with HMAC-SHA256 signatures, Idempotency-Key replay, forwarding with capped exponential backoff + jitter, Prometheus counters, distroless Dockerfile. `go test -race`: 12 test functions passing, 88.1% coverage. |
 <!-- skills-index:end -->
 
 None of the Solana tools hold, ask for, or sign with a private key. They read public chain data only.

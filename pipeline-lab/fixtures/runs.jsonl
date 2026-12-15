@@ -1,0 +1,3 @@
+{"ok":true,"echo":"order 1001","idempotency_key":"evt-1001"}
+{"ok":false,"error":"downstream status 503","attempts":4,"idempotency_key":"evt-1002"}
+{"ok":true,"echo":"refund 77","attempts":2,"idempotency_key":"evt-1003"}

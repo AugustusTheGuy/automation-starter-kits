@@ -30,3 +30,4 @@ build/
 # Test fixtures and eval sets are data, not logs
 !llm-agent-guarded/evals/dataset.jsonl
 !relay-console/fixtures/*.jsonl
+!pipeline-lab/fixtures/*.jsonl

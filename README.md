@@ -42,6 +42,7 @@ Added in December 2026 as demonstrations of specific skills. Each folder's READM
 | Packaged CLI | [`relaykit-cli/`](relaykit-cli) | Dependency-free Python CLI (`relaykit sign/verify/send/stats`) with a `pyproject.toml` console entry point. 8 tests pass; wheel + sdist build and pass `twine check`. Not published to PyPI. |
 | Solidity (Foundry) | [`evm-watch-registry/`](evm-watch-registry) | EVM port of the Anchor watch registry with per-authority access control, duplicate rejection, pause, events and custom errors. `forge test`: 8 passed incl. a 1,000-run fuzz test. Not deployed. |
 | OCR | [`ocr-ingest/`](ocr-ingest) | Tesseract OCR over 200 synthetic invoices with scan-like noise → pydantic-validated fields: 168/200 documents fully correct (field accuracy 0.89–0.995), 200/200 on clean renders; output feeds the agent's doc loader. 7 tests pass. |
+| Kafka, ClickHouse, Temporal (lab) | [`pipeline-lab/`](pipeline-lab) | Relay events → Redpanda → ClickHouse (MergeTree + materialized-view rollup); the approval gate as a Temporal workflow with signals, timeout and retries. 9 tests pass (ClickHouse SQL in chdb, workflows in Temporal's time-skipping test server). The docker-compose stack itself was not run locally. |
 <!-- skills-index:end -->
 
 None of the Solana tools hold, ask for, or sign with a private key. They read public chain data only.

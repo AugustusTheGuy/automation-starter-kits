@@ -279,3 +279,41 @@ jobs:
         with:
           name: ocr-report
           path: ocr-ingest/ocr-report.json
+
+  pipeline-lab:
+    name: Pipeline lab unit tests (chdb + Temporal test server)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pipeline-lab
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+
+  pipeline-lab-compose:
+    name: Pipeline lab end-to-end (docker compose)
+    runs-on: ubuntu-latest
+    needs: pipeline-lab
+    defaults:
+      run:
+        working-directory: pipeline-lab
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: docker compose up -d --wait --wait-timeout 180
+      - name: Produce, sink, and check the ClickHouse rollup
+        run: |
+          python -m lab.producer fixtures/runs.jsonl --source go-relay
+          python -m lab.sink --max-batches 5
+          n=$(curl -fsS 'localhost:8123/?query=SELECT+sum(events)+FROM+relay_events_per_minute')
+          echo "rolled-up events: $n"
+          test "$n" = "3"
+      - if: failure()
+        run: docker compose logs

@@ -201,3 +201,30 @@ jobs:
       - name: Debug on failure
         if: failure()
         run: kubectl get all -A; kubectl describe pods; kubectl logs deploy/demo-go-relay || true
+
+
+  postgres-bench:
+    name: Postgres benchmark (200k rows on a service container)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: bench
+          POSTGRES_PASSWORD: bench
+          POSTGRES_DB: bench
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U bench" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: relay-events-pg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+        env:
+          DATABASE_URL: postgresql://bench:bench@localhost:5432/bench

@@ -38,6 +38,7 @@ Added in December 2026 as demonstrations of specific skills. Each folder's READM
 | React / Next.js | [`relay-console/`](relay-console) | Next.js 15 App Router + TypeScript dashboard over the relay log: server component, client filter/search table, two route handlers. 6 vitest/RTL tests pass, `tsc` clean, `next build` succeeds. |
 | Slack bot (Bolt, Block Kit) | [`llm-agent-guarded/slack_bot.py`](llm-agent-guarded/slack_bot.py) | Mention → guarded agent → held answer with Approve/Reject buttons, approver allow-list, Bolt signature verification. 7 tests with signed requests and a fake Slack API pass. Setup: [`SLACK_SETUP.md`](llm-agent-guarded/SLACK_SETUP.md). Not yet installed in a real workspace. |
 | Kubernetes, Helm | [`go-relay/deploy/`](go-relay/deploy) | Hardened Helm chart + plain manifests for go-relay; CI deploys it to a kind cluster and smoke-tests it through the Service. `helm lint` and `kubeconform -strict` pass locally (cluster run is CI-only). |
+| Postgres performance | [`relay-events-pg/`](relay-events-pg) | Monthly-partitioned event table, targeted (incl. partial) indexes, 10M-row synthetic load and `EXPLAIN ANALYZE` before/after on Postgres 17: medians went from 465 ms → 0.055 ms, 404 ms → 0.056 ms and 36 ms → 0.2 ms on one VM with warm caches. CI reruns it at 200k rows. |
 <!-- skills-index:end -->
 
 None of the Solana tools hold, ask for, or sign with a private key. They read public chain data only.

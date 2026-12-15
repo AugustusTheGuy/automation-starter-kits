@@ -1,0 +1,4 @@
+pillow>=10
+pytesseract>=0.3.10
+pydantic>=2
+pytest>=8

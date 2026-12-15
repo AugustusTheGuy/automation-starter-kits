@@ -259,3 +259,23 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
       - run: forge fmt --check
       - run: forge test -vv
+
+  ocr:
+    name: OCR (Tesseract) — ocr-ingest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ocr-ingest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr fonts-dejavu-core
+      - run: pip install -r requirements.txt httpx
+      - run: python -m pytest -q
+      - run: python evaluate.py --n 40 --seed 11 --noise scan --out ocr-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ocr-report
+          path: ocr-ingest/ocr-report.json

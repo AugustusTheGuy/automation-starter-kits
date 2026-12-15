@@ -41,6 +41,7 @@ Added in December 2026 as demonstrations of specific skills. Each folder's READM
 | Postgres performance | [`relay-events-pg/`](relay-events-pg) | Monthly-partitioned event table, targeted (incl. partial) indexes, 10M-row synthetic load and `EXPLAIN ANALYZE` before/after on Postgres 17: medians went from 465 ms → 0.055 ms, 404 ms → 0.056 ms and 36 ms → 0.2 ms on one VM with warm caches. CI reruns it at 200k rows. |
 | Packaged CLI | [`relaykit-cli/`](relaykit-cli) | Dependency-free Python CLI (`relaykit sign/verify/send/stats`) with a `pyproject.toml` console entry point. 8 tests pass; wheel + sdist build and pass `twine check`. Not published to PyPI. |
 | Solidity (Foundry) | [`evm-watch-registry/`](evm-watch-registry) | EVM port of the Anchor watch registry with per-authority access control, duplicate rejection, pause, events and custom errors. `forge test`: 8 passed incl. a 1,000-run fuzz test. Not deployed. |
+| OCR | [`ocr-ingest/`](ocr-ingest) | Tesseract OCR over 200 synthetic invoices with scan-like noise → pydantic-validated fields: 168/200 documents fully correct (field accuracy 0.89–0.995), 200/200 on clean renders; output feeds the agent's doc loader. 7 tests pass. |
 <!-- skills-index:end -->
 
 None of the Solana tools hold, ask for, or sign with a private key. They read public chain data only.

@@ -1,0 +1,1 @@
+The guarded agent stops after MAX_STEPS steps, which defaults to 4. The default cost cap is 0.50 US dollars per run. Each model call is estimated at 0.002 US dollars. A human approval gate must approve an answer before it is released. Every step is written to a JSON-lines trace file named agent.log. Without an API key the agent runs as a dry run.

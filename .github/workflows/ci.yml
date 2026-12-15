@@ -114,3 +114,23 @@ jobs:
           for i in $(seq 1 30); do curl -fsS localhost:8081/health && break; sleep 1; done
           curl -fsS -XPOST localhost:8081/ -H 'Idempotency-Key: ci-1' -d '{"text":"ci"}' | grep -q '"echo":"ci"'
           curl -fsS -D - -o /dev/null -XPOST localhost:8081/ -H 'Idempotency-Key: ci-1' -d '{"text":"ci"}' | grep -qi 'Idempotent-Replay: true'
+
+  llm-evals:
+    name: LLM agent tests + eval gate (offline model)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: llm-agent-guarded
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+      - name: Eval regression gate
+        run: python evals/run_eval.py --json eval-report.json --min-tool-acc 0.9 --min-task-acc 0.8 --min-schema-valid 0.99
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: llm-agent-guarded/eval-report.json

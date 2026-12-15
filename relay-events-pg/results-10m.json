@@ -1,0 +1,136 @@
+{
+  "rows": 10000000,
+  "runs": 5,
+  "machine": "x86_64",
+  "queries": {
+    "q1_recent_failures": {
+      "before": {
+        "median_ms": 464.933,
+        "min_ms": 428.218,
+        "max_ms": 515.503,
+        "runs": 5,
+        "top_node": "Limit",
+        "scan_types": [
+          "Seq Scan"
+        ],
+        "indexes": [],
+        "partitions_scanned": 13,
+        "buffers_hit": 45176,
+        "buffers_read": 108740
+      },
+      "after": {
+        "median_ms": 0.055,
+        "min_ms": 0.05,
+        "max_ms": 0.096,
+        "runs": 5,
+        "top_node": "Limit",
+        "scan_types": [
+          "Index Scan"
+        ],
+        "indexes": [
+          "relay_events_2026_01_source_received_at_idx",
+          "relay_events_2026_02_source_received_at_idx",
+          "relay_events_2026_03_source_received_at_idx",
+          "relay_events_2026_04_source_received_at_idx",
+          "relay_events_2026_05_source_received_at_idx",
+          "relay_events_2026_06_source_received_at_idx",
+          "relay_events_2026_07_source_received_at_idx",
+          "relay_events_2026_08_source_received_at_idx",
+          "relay_events_2026_09_source_received_at_idx",
+          "relay_events_2026_10_source_received_at_idx",
+          "relay_events_2026_11_source_received_at_idx",
+          "relay_events_2026_12_source_received_at_idx",
+          "relay_events_default_source_received_at_idx"
+        ],
+        "partitions_scanned": 13,
+        "buffers_hit": 25,
+        "buffers_read": 0
+      },
+      "speedup": 8453.3
+    },
+    "q2_idempotency_lookup": {
+      "before": {
+        "median_ms": 404.087,
+        "min_ms": 402.483,
+        "max_ms": 414.888,
+        "runs": 5,
+        "top_node": "Gather",
+        "scan_types": [
+          "Seq Scan"
+        ],
+        "indexes": [],
+        "partitions_scanned": 13,
+        "buffers_hit": 47022,
+        "buffers_read": 106818
+      },
+      "after": {
+        "median_ms": 0.056,
+        "min_ms": 0.047,
+        "max_ms": 0.071,
+        "runs": 5,
+        "top_node": "Append",
+        "scan_types": [
+          "Index Scan"
+        ],
+        "indexes": [
+          "relay_events_2026_01_idempotency_key_idx",
+          "relay_events_2026_02_idempotency_key_idx",
+          "relay_events_2026_03_idempotency_key_idx",
+          "relay_events_2026_04_idempotency_key_idx",
+          "relay_events_2026_05_idempotency_key_idx",
+          "relay_events_2026_06_idempotency_key_idx",
+          "relay_events_2026_07_idempotency_key_idx",
+          "relay_events_2026_08_idempotency_key_idx",
+          "relay_events_2026_09_idempotency_key_idx",
+          "relay_events_2026_10_idempotency_key_idx",
+          "relay_events_2026_11_idempotency_key_idx",
+          "relay_events_2026_12_idempotency_key_idx",
+          "relay_events_default_idempotency_key_idx"
+        ],
+        "partitions_scanned": 13,
+        "buffers_hit": 39,
+        "buffers_read": 0
+      },
+      "speedup": 7215.8
+    },
+    "q3_hourly_counts_one_day": {
+      "before": {
+        "median_ms": 36.415,
+        "min_ms": 34.551,
+        "max_ms": 37.136,
+        "runs": 5,
+        "top_node": "Aggregate",
+        "scan_types": [
+          "Seq Scan"
+        ],
+        "indexes": [],
+        "partitions_scanned": 1,
+        "buffers_hit": 13143,
+        "buffers_read": 0
+      },
+      "after": {
+        "median_ms": 0.205,
+        "min_ms": 0.201,
+        "max_ms": 0.225,
+        "runs": 5,
+        "top_node": "Aggregate",
+        "scan_types": [
+          "Bitmap Heap Scan",
+          "Bitmap Index Scan"
+        ],
+        "indexes": [
+          "relay_events_2026_07_source_received_at_idx1"
+        ],
+        "partitions_scanned": 1,
+        "buffers_hit": 141,
+        "buffers_read": 0
+      },
+      "speedup": 177.6
+    }
+  },
+  "server_version": "17.12 (Debian 17.12-0+deb13u1)",
+  "load_seconds": 40.4,
+  "table_size": "1503 MB",
+  "index_build_seconds": 15.6,
+  "table_size_with_indexes": "2112 MB"
+}

@@ -1,0 +1,136 @@
+{
+  "n": 200,
+  "seed": 11,
+  "noise": "scan",
+  "field_accuracy": {
+    "invoice_no": 0.97,
+    "date": 0.995,
+    "vendor": 0.89,
+    "total": 0.965
+  },
+  "documents_all_fields_correct": "168/200",
+  "header_cer_mean": 0.0548,
+  "seconds_per_page_median": 0.231,
+  "misses": [
+    {
+      "file": "invoice_004.png",
+      "field": "vendor",
+      "expected": "Granite Data Services",
+      "got": "- Granite Data Services"
+    },
+    {
+      "file": "invoice_013.png",
+      "field": "vendor",
+      "expected": "Maple Street Bakery",
+      "got": "Maple Street Ba kery"
+    },
+    {
+      "file": "invoice_014.png",
+      "field": "invoice_no",
+      "expected": "INV-60986",
+      "got": null
+    },
+    {
+      "file": "invoice_038.png",
+      "field": "vendor",
+      "expected": "Cedar Lane Print",
+      "got": "Cedar Lane Print -"
+    },
+    {
+      "file": "invoice_040.png",
+      "field": "invoice_no",
+      "expected": "INV-24736",
+      "got": null
+    },
+    {
+      "file": "invoice_040.png",
+      "field": "total",
+      "expected": "3,898.06",
+      "got": null
+    },
+    {
+      "file": "invoice_045.png",
+      "field": "total",
+      "expected": "7,124.32",
+      "got": null
+    },
+    {
+      "file": "invoice_050.png",
+      "field": "total",
+      "expected": "2,714.46",
+      "got": null
+    },
+    {
+      "file": "invoice_060.png",
+      "field": "total",
+      "expected": "6,424.60",
+      "got": null
+    },
+    {
+      "file": "invoice_074.png",
+      "field": "invoice_no",
+      "expected": "INV-29468",
+      "got": null
+    },
+    {
+      "file": "invoice_074.png",
+      "field": "vendor",
+      "expected": "Blue Harbor Tools",
+      "got": "Blue Harbor Toois"
+    },
+    {
+      "file": "invoice_089.png",
+      "field": "vendor",
+      "expected": "Blue Harbor Tools",
+      "got": "Blue Harbor Toois"
+    },
+    {
+      "file": "invoice_100.png",
+      "field": "vendor",
+      "expected": "Granite Data Services",
+      "got": "Granite Data Services."
+    },
+    {
+      "file": "invoice_101.png",
+      "field": "total",
+      "expected": "6,194.36",
+      "got": null
+    },
+    {
+      "file": "invoice_111.png",
+      "field": "vendor",
+      "expected": "Granite Data Services",
+      "got": "Gra nite Data Services"
+    },
+    {
+      "file": "invoice_113.png",
+      "field": "vendor",
+      "expected": "Summit Office Goods",
+      "got": "- Summit Office Goods"
+    },
+    {
+      "file": "invoice_114.png",
+      "field": "total",
+      "expected": "2,198.47",
+      "got": null
+    },
+    {
+      "file": "invoice_123.png",
+      "field": "invoice_no",
+      "expected": "INV-44230",
+      "got": null
+    },
+    {
+      "file": "invoice_125.png",
+      "field": "invoice_no",
+      "expected": "INV-62313",
+      "got": null
+    },
+    {
+      "file": "invoice_126.png",
+      "field": "vendor",
+      "expected": "Blue Harbor Tools",
+      "got": "Biue Harbor Tools"
+    }
+  ]
+}

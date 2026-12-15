@@ -35,6 +35,7 @@ Added in December 2026 as demonstrations of specific skills. Each folder's READM
 | Go | [`go-relay/`](go-relay) | Standard-library Go port of the webhook relay with HMAC-SHA256 signatures, Idempotency-Key replay, forwarding with capped exponential backoff + jitter, Prometheus counters, distroless Dockerfile. `go test -race`: 12 test functions passing, 88.1% coverage. |
 | LLM evals, monitoring, FastAPI | [`llm-agent-guarded/`](llm-agent-guarded) | Schema-validated tool-calling loop with guards; 25-case labeled eval set with schema-valid rate, tool-choice accuracy, refusal and injection metrics and a CI regression gate; FastAPI service with `/healthz`, human-approval endpoint and Prometheus `/metrics`. 18 pytest tests pass; offline baseline scores 0.96 tool-choice, 0.88 task accuracy. |
 | MCP (Model Context Protocol) | [`kit-mcp-server/`](kit-mcp-server) | MCP server on the official Python SDK exposing five read-only kit tools (relay health, log tail, HMAC signing, address validation, guarded doc Q&A). 9 tests pass, including an end-to-end stdio session. |
+| React / Next.js | [`relay-console/`](relay-console) | Next.js 15 App Router + TypeScript dashboard over the relay log: server component, client filter/search table, two route handlers. 6 vitest/RTL tests pass, `tsc` clean, `next build` succeeds. |
 <!-- skills-index:end -->
 
 None of the Solana tools hold, ask for, or sign with a private key. They read public chain data only.

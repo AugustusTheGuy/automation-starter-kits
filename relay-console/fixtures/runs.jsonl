@@ -1,0 +1,6 @@
+{"ok":true,"echo":"order 1001 created","idempotency_key":"evt-1001"}
+{"ok":true,"echo":"order 1002 created","idempotency_key":"evt-1002"}
+{"ok":false,"error":"downstream status 503","attempts":4,"forwarded":false}
+{"ok":true,"echo":"refund 77 issued","forwarded":true,"attempts":2}
+{"ok":true,"echo":"hello"}
+not json

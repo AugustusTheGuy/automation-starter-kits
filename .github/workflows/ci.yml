@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "proof/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python (unittest + pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test deps
+        run: pip install pytest httpx beautifulsoup4 lxml "pydantic>=2" tenacity python-telegram-bot
+      - name: unittest
+        run: python -m unittest discover -s tests -v
+      - name: pytest
+        run: python -m pytest -q tests
+
+  rust:
+    name: Rust (cargo test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: solana-wallet-alerts-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: solana-wallet-alerts-rs
+      - run: cargo test --locked
+
+  java:
+    name: Java (Maven)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: java-relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: mvn -B test
+
+  typescript:
+    name: TypeScript (tsc + vitest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: solana-watch-registry/app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: solana-watch-registry/app/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx vitest run
+
+  docker:
+    name: Docker build + smoke (java-relay)
+    runs-on: ubuntu-latest
+    needs: java
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t java-relay:ci java-relay
+      - name: Run and check /health and POST /
+        run: |
+          docker run -d --name relay -p 8080:8080 java-relay:ci
+          for i in $(seq 1 60); do curl -fsS localhost:8080/health && break; sleep 1; done
+          curl -fsS localhost:8080/health | grep -q '"ok":true'
+          curl -fsS -XPOST localhost:8080/ -H 'Content-Type: application/json' -d '{"text":"ci"}' | grep -q '"echo":"ci"'
+      - name: Container logs on failure
+        if: failure()
+        run: docker logs relay || true

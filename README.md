@@ -40,6 +40,7 @@ Added in December 2026 as demonstrations of specific skills. Each folder's READM
 | Kubernetes, Helm | [`go-relay/deploy/`](go-relay/deploy) | Hardened Helm chart + plain manifests for go-relay; CI deploys it to a kind cluster and smoke-tests it through the Service. `helm lint` and `kubeconform -strict` pass locally (cluster run is CI-only). |
 | Postgres performance | [`relay-events-pg/`](relay-events-pg) | Monthly-partitioned event table, targeted (incl. partial) indexes, 10M-row synthetic load and `EXPLAIN ANALYZE` before/after on Postgres 17: medians went from 465 ms → 0.055 ms, 404 ms → 0.056 ms and 36 ms → 0.2 ms on one VM with warm caches. CI reruns it at 200k rows. |
 | Packaged CLI | [`relaykit-cli/`](relaykit-cli) | Dependency-free Python CLI (`relaykit sign/verify/send/stats`) with a `pyproject.toml` console entry point. 8 tests pass; wheel + sdist build and pass `twine check`. Not published to PyPI. |
+| Solidity (Foundry) | [`evm-watch-registry/`](evm-watch-registry) | EVM port of the Anchor watch registry with per-authority access control, duplicate rejection, pause, events and custom errors. `forge test`: 8 passed incl. a 1,000-run fuzz test. Not deployed. |
 <!-- skills-index:end -->
 
 None of the Solana tools hold, ask for, or sign with a private key. They read public chain data only.

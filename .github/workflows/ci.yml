@@ -134,3 +134,17 @@ jobs:
         with:
           name: eval-report
           path: llm-agent-guarded/eval-report.json
+
+  mcp-server:
+    name: MCP server tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: kit-mcp-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt anyio
+      - run: python -m pytest -q

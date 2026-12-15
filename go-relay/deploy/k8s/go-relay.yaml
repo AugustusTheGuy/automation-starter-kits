@@ -1,0 +1,98 @@
+# Plain manifests rendered from helm/go-relay (helm template demo helm/go-relay --namespace relay).
+# Apply with: kubectl create namespace relay && kubectl apply -n relay -f go-relay.yaml
+---
+# Source: go-relay/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: demo-go-relay
+  labels:
+    app.kubernetes.io/name: go-relay
+    app.kubernetes.io/instance: demo
+    app.kubernetes.io/version: "0.1.0"
+data:
+  PORT: "8080"
+  OUT_SHEET: /data/runs.jsonl
+  KILL_FILE: /data/KILL
+  FORWARD_MAX_ATTEMPTS: "4"
+  FORWARD_URL: ""
+---
+# Source: go-relay/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-go-relay
+  labels:
+    app.kubernetes.io/name: go-relay
+    app.kubernetes.io/instance: demo
+    app.kubernetes.io/version: "0.1.0"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: go-relay
+    app.kubernetes.io/instance: demo
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+# Source: go-relay/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-go-relay
+  labels:
+    app.kubernetes.io/name: go-relay
+    app.kubernetes.io/instance: demo
+    app.kubernetes.io/version: "0.1.0"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: go-relay
+      app.kubernetes.io/instance: demo
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: go-relay
+        app.kubernetes.io/instance: demo
+      annotations:
+        checksum/config: cd4a3adcc457bc1ef239ace034421cbaa52d1a7916b7838769afd1629fb3c872
+        prometheus.io/path: /metrics
+        prometheus.io/port: "8080"
+        prometheus.io/scrape: "true"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: go-relay
+          image: "ghcr.io/augustustheguy/go-relay:latest"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 8080 }
+          envFrom:
+            - configMapRef: { name: demo-go-relay }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            limits:
+              cpu: 250m
+              memory: 64Mi
+            requests:
+              cpu: 25m
+              memory: 16Mi
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - name: data
+          emptyDir: {}

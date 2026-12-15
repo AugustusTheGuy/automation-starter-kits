@@ -21,6 +21,12 @@ deploy-wallet.json
 *keypair*.json
 id.json
 
+# Python packaging output
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+
 # Test fixtures and eval sets are data, not logs
 !llm-agent-guarded/evals/dataset.jsonl
 !relay-console/fixtures/*.jsonl

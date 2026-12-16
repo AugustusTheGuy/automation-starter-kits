@@ -1,7 +1,7 @@
 """Offline smoke tests for the starter kits. Run: python -m unittest discover -s tests -v"""
 import importlib.util, json, os, py_compile, socket, subprocess, sys, tempfile, time, unittest, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KITS = ["web-scraper", "webhook-relay", "llm-agent-guarded", "solana-wallet-alerts", "solana-paper-watcher", "solana-paper-dashboard"]
+KITS = ["web-scraper", "webhook-relay", "llm-agent-guarded", "solana-wallet-alerts", "solana-paper-watcher", "solana-paper-dashboard", "livekit-command-bridge"]
 
 
 def load(kit, mod):

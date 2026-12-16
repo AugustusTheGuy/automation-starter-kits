@@ -31,3 +31,9 @@ build/
 !llm-agent-guarded/evals/dataset.jsonl
 !relay-console/fixtures/*.jsonl
 !pipeline-lab/fixtures/*.jsonl
+
+# Terraform local state and plugin cache
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan

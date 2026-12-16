@@ -1,0 +1,117 @@
+name: deploy-cloud
+
+# Manual deploy of go-relay to Google Cloud Run and/or AWS App Runner.
+# Keyless: GitHub OIDC -> Workload Identity Federation (GCP) / sts:AssumeRoleWithWebIdentity (AWS).
+# Nothing runs until the infrastructure in cloud-deploy/ is applied and the repo variables below are set.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Where to deploy
+        type: choice
+        options: [gcp, aws, both]
+        default: both
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-cloud
+  cancel-in-progress: false
+
+jobs:
+  gcp:
+    if: inputs.target == 'gcp' || inputs.target == 'both'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      REGION: ${{ vars.GCP_REGION || 'us-west1' }}
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      SERVICE: go-relay
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require configuration
+        run: |
+          for v in GCP_PROJECT_ID GCP_WIF_PROVIDER GCP_DEPLOYER_SA; do
+            [ -n "${!v}" ] || { echo "::error::repo variable $v is not set"; exit 1; }
+          done
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          GCP_DEPLOYER_SA: ${{ vars.GCP_DEPLOYER_SA }}
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Build and push image
+        id: img
+        run: |
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT/relay/$SERVICE:${GITHUB_SHA::12}"
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker build -t "$IMAGE" go-relay
+          docker push "$IMAGE"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+      - name: Roll out a new revision
+        id: deploy
+        run: |
+          gcloud run deploy "$SERVICE" --region "$REGION" --image "${{ steps.img.outputs.image }}" --quiet
+          echo "url=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')" >> "$GITHUB_OUTPUT"
+      - name: Smoke test
+        env:
+          RELAY_HMAC_SECRET: ${{ secrets.RELAY_HMAC_SECRET }}
+        run: cloud-deploy/scripts/smoke.sh "${{ steps.deploy.outputs.url }}"
+
+  aws:
+    if: inputs.target == 'aws' || inputs.target == 'both'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-west-2' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require configuration
+        run: |
+          for v in AWS_DEPLOY_ROLE_ARN AWS_APPRUNNER_SERVICE_ARN; do
+            [ -n "${!v}" ] || { echo "::error::repo variable $v is not set"; exit 1; }
+          done
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          AWS_APPRUNNER_SERVICE_ARN: ${{ vars.AWS_APPRUNNER_SERVICE_ARN }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push image
+        id: img
+        run: |
+          IMAGE="${{ steps.ecr.outputs.registry }}/go-relay:${GITHUB_SHA::12}"
+          docker build -t "$IMAGE" go-relay
+          docker push "$IMAGE"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+      - name: Point App Runner at the new image and wait
+        id: deploy
+        env:
+          ARN: ${{ vars.AWS_APPRUNNER_SERVICE_ARN }}
+          IMAGE: ${{ steps.img.outputs.image }}
+        run: |
+          # Keep env vars, secrets and roles exactly as Terraform set them; swap only the image.
+          cfg=$(aws apprunner describe-service --service-arn "$ARN" --query 'Service.SourceConfiguration' --output json \
+            | jq --arg img "$IMAGE" '.ImageRepository.ImageIdentifier = $img')
+          aws apprunner update-service --service-arn "$ARN" --source-configuration "$cfg" >/dev/null
+          for _ in $(seq 1 60); do
+            status=$(aws apprunner describe-service --service-arn "$ARN" --query 'Service.Status' --output text)
+            [ "$status" = RUNNING ] && break
+            [ "$status" = OPERATION_IN_PROGRESS ] || { echo "::error::service status $status"; exit 1; }
+            sleep 10
+          done
+          [ "$status" = RUNNING ] || { echo "::error::timed out waiting for RUNNING"; exit 1; }
+          echo "url=https://$(aws apprunner describe-service --service-arn "$ARN" --query 'Service.ServiceUrl' --output text)" >> "$GITHUB_OUTPUT"
+      - name: Smoke test
+        env:
+          RELAY_HMAC_SECRET: ${{ secrets.RELAY_HMAC_SECRET }}
+        run: cloud-deploy/scripts/smoke.sh "${{ steps.deploy.outputs.url }}"

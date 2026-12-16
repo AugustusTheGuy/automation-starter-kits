@@ -317,3 +317,32 @@ jobs:
           test "$n" = "3"
       - if: failure()
         run: docker compose logs
+
+  cloud-iac:
+    name: Cloud IaC (Terraform validate + mocked tests) — Cloud Run and App Runner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - name: fmt, validate and terraform test (mock providers, no cloud credentials)
+        run: |
+          terraform -chdir=cloud-deploy fmt -recursive -check
+          for d in gcp aws; do
+            terraform -chdir=cloud-deploy/$d init -backend=false -input=false
+            terraform -chdir=cloud-deploy/$d validate
+            terraform -chdir=cloud-deploy/$d test
+          done
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Post-deploy smoke script against a local relay
+        run: |
+          (cd go-relay && go build -o /tmp/go-relay .)
+          mkdir -p /tmp/relay && cd /tmp/relay
+          PORT=18089 RELAY_HMAC_SECRET=ci-secret /tmp/go-relay &
+          for i in $(seq 1 30); do curl -fsS localhost:18089/health && break; sleep 1; done
+          cd "$GITHUB_WORKSPACE"
+          RELAY_HMAC_SECRET=ci-secret cloud-deploy/scripts/smoke.sh http://localhost:18089
+          if RELAY_HMAC_SECRET=wrong cloud-deploy/scripts/smoke.sh http://localhost:18089; then echo "smoke passed with a wrong secret"; exit 1; fi

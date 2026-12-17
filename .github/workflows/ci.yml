@@ -28,6 +28,8 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: pytest
         run: python -m pytest -q tests
+      - name: Voice command phrases (livekit-command-bridge)
+        run: python livekit-command-bridge/test_commands.py
 
   rust:
     name: Rust (cargo test)

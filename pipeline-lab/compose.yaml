@@ -24,6 +24,6 @@ services:
       nofile: { soft: 262144, hard: 262144 }
 
   temporal:
-    image: temporalio/temporal:1.3.0
+    image: temporalio/temporal:1.11.0
     command: ["server", "start-dev", "--ip", "0.0.0.0", "--namespace", "default"]
     ports: ["7233:7233", "8233:8233"]   # gRPC, Web UI

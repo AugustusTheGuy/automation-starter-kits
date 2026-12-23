@@ -1,7 +1,8 @@
-import * as anchor from "@coral-xyz/anchor";
-import { Program } from "@coral-xyz/anchor";
-import { WatchRegistry } from "../target/types/watch_registry";
-import { expect } from "chai";
+import * as anchor from "@anchor-lang/core";
+import type { Program } from "@anchor-lang/core";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { WatchRegistry } from "../target/types/watch_registry";
 
 describe("watch-registry", () => {
   const provider = anchor.AnchorProvider.env();
@@ -38,7 +39,7 @@ describe("watch-registry", () => {
     const [registry] = registryPda(authority);
     await program.methods
       .initRegistry()
-      .accounts({
+      .accountsPartial({
         registry,
         authority,
         systemProgram: anchor.web3.SystemProgram.programId,
@@ -48,11 +49,11 @@ describe("watch-registry", () => {
     const [entry] = watchPda(registry, target);
     await program.methods
       .addWatch(new anchor.BN(1_000_000), anchor.web3.PublicKey.default)
-      .accounts(accountsForAdd(registry, entry, authority, target))
+      .accountsPartial(accountsForAdd(registry, entry, authority, target))
       .rpc();
     const row = await program.account.watchEntry.fetch(entry);
-    expect(row.minLamports.toNumber()).to.equal(1_000_000);
-    expect(row.target.toBase58()).to.equal(target.toBase58());
+    assert.equal(row.minLamports.toNumber(), 1_000_000);
+    assert.equal(row.target.toBase58(), target.toBase58());
   });
 
   it("rejects a second signer", async () => {
@@ -62,16 +63,15 @@ describe("watch-registry", () => {
     await provider.connection.confirmTransaction(sig);
     const target = anchor.web3.Keypair.generate().publicKey;
     const [entry] = watchPda(registry, target);
-    try {
-      await program.methods
+    await assert.rejects(
+      program.methods
         .addWatch(new anchor.BN(1), anchor.web3.PublicKey.default)
-        .accounts(accountsForAdd(registry, entry, other.publicKey, target))
+        .accountsPartial(accountsForAdd(registry, entry, other.publicKey, target))
         .signers([other])
-        .rpc();
-      expect.fail("other authority was accepted");
-    } catch (err) {
-      expect(String(err)).to.match(/ConstraintSeeds|ConstraintHasOne|2006|0x7d6/i);
-    }
+        .rpc(),
+      /ConstraintSeeds|ConstraintHasOne|2006|0x7d6/i,
+      "other authority was accepted",
+    );
   });
 
   it("rejects a duplicate watch pda", async () => {
@@ -81,46 +81,43 @@ describe("watch-registry", () => {
     const mint = anchor.web3.PublicKey.default;
     await program.methods
       .addWatch(new anchor.BN(2), mint)
-      .accounts(accountsForAdd(registry, entry, authority, target))
+      .accountsPartial(accountsForAdd(registry, entry, authority, target))
       .rpc();
-    try {
-      await program.methods
+    await assert.rejects(
+      program.methods
         .addWatch(new anchor.BN(3), mint)
-        .accounts(accountsForAdd(registry, entry, authority, target))
-        .rpc();
-      expect.fail("duplicate pda was accepted");
-    } catch (err) {
-      expect(String(err)).to.match(/already in use/i);
-    }
+        .accountsPartial(accountsForAdd(registry, entry, authority, target))
+        .rpc(),
+      /already in use/i,
+      "duplicate pda was accepted",
+    );
   });
 
   it("rejects add while paused, then accepts remove after unpause", async () => {
     const [registry] = registryPda(authority);
-    await program.methods.setPaused(true).accounts({ registry, authority }).rpc();
+    await program.methods.setPaused(true).accountsPartial({ registry, authority }).rpc();
     const blocked = anchor.web3.Keypair.generate().publicKey;
     const [blockedEntry] = watchPda(registry, blocked);
-    try {
-      await program.methods
+    await assert.rejects(
+      program.methods
         .addWatch(new anchor.BN(4), anchor.web3.PublicKey.default)
-        .accounts(accountsForAdd(registry, blockedEntry, authority, blocked))
-        .rpc();
-      expect.fail("paused add was accepted");
-    } catch (err) {
-      expect(String(err)).to.match(/paused/i);
-    }
-    await program.methods.setPaused(false).accounts({ registry, authority }).rpc();
+        .accountsPartial(accountsForAdd(registry, blockedEntry, authority, blocked))
+        .rpc(),
+      /paused/i,
+      "paused add was accepted",
+    );
+    await program.methods.setPaused(false).accountsPartial({ registry, authority }).rpc();
     const target = anchor.web3.Keypair.generate().publicKey;
     const [entry] = watchPda(registry, target);
     await program.methods
       .addWatch(new anchor.BN(5), anchor.web3.PublicKey.default)
-      .accounts(accountsForAdd(registry, entry, authority, target))
+      .accountsPartial(accountsForAdd(registry, entry, authority, target))
       .rpc();
-    await program.methods.removeWatch().accounts({ registry, entry, authority }).rpc();
-    try {
-      await program.account.watchEntry.fetch(entry);
-      expect.fail("closed entry still fetched");
-    } catch (err) {
-      expect(String(err)).to.match(/Account does not exist|not found/i);
-    }
+    await program.methods.removeWatch().accountsPartial({ registry, entry, authority }).rpc();
+    await assert.rejects(
+      program.account.watchEntry.fetch(entry),
+      /Account does not exist|not found/i,
+      "closed entry still fetched",
+    );
   });
 });

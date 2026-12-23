@@ -16,4 +16,11 @@ default = []
 idl-build = ["anchor-lang/idl-build"]
 
 [dependencies]
-anchor-lang = "0.32.1"
+anchor-lang = "1.2.2"
+
+[lints.rust]
+# Anchor's macros test features and targets that this crate does not declare.
+unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(feature, values("anchor-debug", "custom-heap", "custom-panic"))',
+  'cfg(target_os, values("solana"))',
+] }

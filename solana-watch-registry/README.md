@@ -8,44 +8,31 @@ Program id: `Cy8SDxDGjFoxsiYvePXq67pdfiLgfJurcqUaTPD557a3`
 
 ## Run the tests
 
-From this directory, with a new local wallet at `deploy-wallet.json` (gitignored). Do not point Anchor at `~/.config/solana/id.json`.
+Needs the [Anchor CLI](https://www.anchor-lang.com/docs/installation) 1.2, Agave 4.1 and Node 22.12+.
 
 ```bash
-npm install
-NO_DNA=1 anchor test
+npm ci
+./scripts/test-local.sh
 ```
 
-`anchor test` starts a local validator and stops it when the run ends.
+The script builds the program, starts a throwaway validator with the program preloaded at its declared id, and runs [`tests/watch-registry.ts`](tests/watch-registry.ts) with a temporary wallet. It needs no program keypair and touches no Solana CLI config. CI runs the same script (job `anchor`).
 
-## Deploy
+The four tests cover init and add, rejection of a second signer, rejection of a duplicate PDA, and pause, unpause and remove.
 
-One devnet deploy, same program id:
+## Versions
 
-```bash
-NO_DNA=1 anchor deploy --provider.cluster devnet
-```
+| | Anchor | Notes |
+|---|---|---|
+| Source in this folder | 1.2.2 | Upgraded 2026-12-23 to clear dependency advisories. Accounts, instructions and discriminators are unchanged: the generated IDL is identical to the 0.32 build apart from its metadata. |
+| Program on devnet | 0.32.1 | Deployed 2026-11-12 and not redeployed since. |
 
-The provider wallet is `deploy-wallet.json`. Its public key is `Fe2dGytY15xzbqL23RBTT9wCG85CHGtyHCuysiL93uXe`. On 2026-11-12 that devnet account funded the deploy below. The global Solana CLI config file stayed absent.
+Anchor 1.2 creates accounts with a newer system instruction. On an Agave 3.1 test validator that instruction is not available, and adding a duplicate fails with `invalid instruction data` instead of `already in use`; hence the Agave 4.1 requirement.
 
-## Verified
+## Devnet deploy
 
-Local tests passed on 2026-11-12. The devnet deploy also passed on 2026-11-12.
+Deployed on 2026-11-12 with `anchor deploy --provider.cluster devnet`. Signature `3SeJchDqaDXfrvXv17sGiaZHJDnKP5xQsPzKhxuhuwTqNwLosu9aBot2Ah7F4GdDeN9bGs5fAUasRvAe9Nw4F5PS`. A follow-up `getAccountInfo` returned `executable: true`. Explorer: https://explorer.solana.com/address/Cy8SDxDGjFoxsiYvePXq67pdfiLgfJurcqUaTPD557a3?cluster=devnet
 
-```bash
-ANCHOR_WALLET="$PWD/deploy-wallet.json" NO_DNA=1 anchor test
-```
-
-Result: 4 passing, exit 0.
-
-Program id: `Cy8SDxDGjFoxsiYvePXq67pdfiLgfJurcqUaTPD557a3`.
-
-Deploy command, same env as the test plus `ANCHOR_PROVIDER_URL=https://api.devnet.solana.com`:
-
-```bash
-NO_DNA=1 anchor deploy --provider.cluster devnet
-```
-
-Result: exit 0. Signature `3SeJchDqaDXfrvXv17sGiaZHJDnKP5xQsPzKhxuhuwTqNwLosu9aBot2Ah7F4GdDeN9bGs5fAUasRvAe9Nw4F5PS`. A follow-up `getAccountInfo` returned `executable: true`. Explorer: https://explorer.solana.com/address/Cy8SDxDGjFoxsiYvePXq67pdfiLgfJurcqUaTPD557a3?cluster=devnet
+The provider wallet is `deploy-wallet.json` (gitignored), public key `Fe2dGytY15xzbqL23RBTT9wCG85CHGtyHCuysiL93uXe`.
 
 ## Read the list from the bot
 
@@ -62,15 +49,14 @@ Verified: `python -m pytest -q tests/test_registry_watch.py` → 3 passed, exit 
 
 ## Browser page
 
-`app/` is Vite + TypeScript. It connects with `@phantom/browser-sdk` (`providers: ["injected"]`) and falls back to `window.phantom.solana`. Cluster is devnet. Add, pause, and remove are simulated before the sign button enables.
+`app/` is Vite + TypeScript on `@solana/web3.js` 3. It connects to Phantom's injected provider (`window.phantom.solana`) and hands transactions over as base58 bytes, so the wallet does not depend on the web3.js version that the page bundles. Cluster is devnet. Add, pause and remove are simulated before the sign button enables.
 
 ```bash
 cd app
-npm install
-npx vitest run
-npx playwright test
+npm ci
+npm test
+npm run build
+npx playwright test    # uses the installed Google Chrome
 ```
 
-Verified 2026-11-12 from `app/`: `npx tsc --noEmit` exit 0. `npx vitest run` 5 passed, exit 0. `npx playwright test` 1 passed (397ms), exit 0. The browser is the installed Google Chrome. The provider and the devnet RPC are mocked. The sign callback count stayed 0.
-
-The program account is live on devnet. The page still simulates against a mocked RPC in Playwright.
+Verified 2026-12-23: `tsc --noEmit` clean, `vitest` 7 passed, Playwright 1 passed, `npm audit` 0 vulnerabilities. The provider and the devnet RPC are mocked in the browser test, which checks that nothing is signed until the button is pressed and that the wallet then receives one transaction. It has not been tried with the real extension since the move to web3.js 3.

@@ -14,11 +14,7 @@ pub mod watch_registry {
         Ok(())
     }
 
-    pub fn add_watch(
-        ctx: Context<AddWatch>,
-        min_lamports: u64,
-        mint_filter: Pubkey,
-    ) -> Result<()> {
+    pub fn add_watch(ctx: Context<AddWatch>, min_lamports: u64, mint_filter: Pubkey) -> Result<()> {
         let entry = &mut ctx.accounts.entry;
         entry.registry = ctx.accounts.registry.key();
         entry.target = ctx.accounts.target.key();

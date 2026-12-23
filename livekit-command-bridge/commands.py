@@ -10,8 +10,6 @@ _RULES = (
     (re.compile(r"\bvolume up\b|\blouder\b"), {"kind": "key", "key": "KEY_VOLUP"}),
     (re.compile(r"\bvolume down\b|\bquieter\b"), {"kind": "key", "key": "KEY_VOLDOWN"}),
     (re.compile(r"\bmute\b"), {"kind": "key", "key": "KEY_MUTE"}),
-    (re.compile(r"\bpower (on|off)\b"), None),  # filled below
-    (re.compile(r"\bhdmi\s*([1-3])\b"), None),
     (re.compile(r"\bhome\b"), {"kind": "key", "key": "KEY_HOME"}),
     (re.compile(r"\bback\b"), {"kind": "key", "key": "KEY_RETURN"}),
     (re.compile(r"\bplay\b"), {"kind": "key", "key": "KEY_PLAY"}),
@@ -38,8 +36,6 @@ def command_from_speech(text: str):
     if hdmi:
         return {"kind": "input", "source": f"HDMI{hdmi.group(1)}"}
     for rx, cmd in _RULES:
-        if cmd is None:
-            continue
         if rx.search(said):
             return dict(cmd)
     return None

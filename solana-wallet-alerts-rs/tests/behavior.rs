@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use solana_wallet_alerts_rs::{
     activity_line, b58encode, gate, killed, load_seen, local_label, parse_args, partition_watches,
-    program_accounts_query, should_send_telegram, targets_from_program_accounts, telegram_request,
+    poll_interval, program_accounts_query, should_send_telegram, targets_from_program_accounts, telegram_request,
     valid_pubkey, watch_entry_disc, Gate, DEFAULT_PROGRAM,
 };
 
@@ -48,9 +48,21 @@ fn reads_target_pubkey_from_account_bytes() {
 
 #[test]
 fn registry_flag_parses_without_a_keypair() {
-    let with = parse_args(&[String::from("--registry"), String::from(SYSTEM)]);
+    let with = parse_args(&[String::from("--registry"), String::from(SYSTEM)]).unwrap();
     assert_eq!(with.registry, SYSTEM);
-    assert_eq!(parse_args(&[]).registry, "");
+    let joined = parse_args(&[format!("--registry={SYSTEM}")]).unwrap();
+    assert_eq!(joined.registry, SYSTEM);
+    assert_eq!(parse_args(&[]).unwrap().registry, "");
+    assert!(parse_args(&[String::from("--registry")]).is_err());
+    assert!(parse_args(&[String::from("--regsitry"), String::from(SYSTEM)]).is_err());
+}
+
+#[test]
+fn poll_interval_never_panics() {
+    assert_eq!(poll_interval("2.5").as_millis(), 2500);
+    for bad in ["", "x", "-1", "NaN", "inf", "1e300"] {
+        assert_eq!(poll_interval(bad).as_secs(), 15, "{bad}");
+    }
 }
 
 #[test]

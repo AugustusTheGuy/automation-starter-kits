@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use solana_wallet_alerts_rs::{
     activity_line, gate, killed, load_seen, local_label, parse_args, partition_watches,
-    program_accounts_query, should_send_telegram, targets_from_program_accounts, telegram_request,
+    poll_interval, program_accounts_query, should_send_telegram, targets_from_program_accounts, telegram_request,
     valid_pubkey, Gate, DEFAULT_PROGRAM,
 };
 
@@ -19,11 +19,17 @@ async fn main() {
         println!("Usage: solana-wallet-alerts-rs [--registry PUBKEY]");
         return;
     }
-    let parsed = parse_args(&args);
+    let parsed = match parse_args(&args) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
     let rpc_url = env::var("SOLANA_RPC").unwrap_or_else(|_| "https://api.mainnet-beta.solana.com".to_string());
     let dry = env::var("DRY_RUN").unwrap_or_else(|_| "1".to_string()) == "1";
     let min_sol: f64 = env::var("MIN_SOL").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let poll_s: f64 = env::var("POLL_S").ok().and_then(|v| v.parse().ok()).unwrap_or(15.0);
+    let poll = poll_interval(&env::var("POLL_S").unwrap_or_default());
     let program = env::var("WATCH_REGISTRY_PROGRAM").unwrap_or_else(|_| DEFAULT_PROGRAM.to_string());
     let token = env::var("TELEGRAM_BOT_TOKEN").unwrap_or_default();
     let chat = env::var("TELEGRAM_CHAT_ID").unwrap_or_default();
@@ -154,7 +160,7 @@ async fn main() {
                                     false
                                 }
                                 Err(err) => {
-                                    eprintln!("telegram: {err}");
+                                    eprintln!("telegram: {}", err.without_url()); // the URL holds the bot token
                                     false
                                 }
                             }
@@ -173,7 +179,7 @@ async fn main() {
                 save_seen(&seen_path, &seen, now);
             }
         }
-        tokio::time::sleep(std::time::Duration::from_secs_f64(poll_s)).await;
+        tokio::time::sleep(poll).await;
     }
 }
 
@@ -183,14 +189,19 @@ async fn rpc(client: &reqwest::Client, url: &str, body: &Value) -> Result<Value,
         .json(body)
         .send()
         .await
-        .map_err(|err| err.to_string())?;
-    let data: Value = response.json().await.map_err(|err| err.to_string())?;
+        .map_err(describe)?;
+    let data: Value = response.json().await.map_err(describe)?;
     if let Some(err) = data.get("error") {
         if !err.is_null() {
             return Err(err.to_string());
         }
     }
     Ok(data)
+}
+
+/// Error text without the URL, which can hold an RPC API key.
+fn describe(err: reqwest::Error) -> String {
+    err.without_url().to_string()
 }
 
 fn now_secs() -> f64 {

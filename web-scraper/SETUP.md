@@ -1,7 +1,7 @@
-# Setup — scraper / working
+# Setup — web-scraper
 
-Working scraper. Adds list items, next page, and optional Playwright.
+1. `pip install -r requirements.txt`
+2. Edit `config.json`. Leave `"engine": "httpx"` unless the site needs JavaScript; for `"playwright"`, also run `playwright install chromium`.
+3. `python scraper.py`
 
-1. pip install -r requirements.txt
-2. Edit config.json. Leave "engine": "httpx" unless the site needs JavaScript.
-3. python scraper.py
+`"dry_run": true` prints the first rows without writing a file. The run stops, and exits with code 1, on a block page or an HTTP error.

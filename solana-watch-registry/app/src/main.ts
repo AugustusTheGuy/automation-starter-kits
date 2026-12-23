@@ -55,6 +55,14 @@ document.querySelector("#connect")?.addEventListener("click", async () => {
 });
 
 document.querySelector("#refresh")?.addEventListener("click", async () => {
+  try {
+    await listWatches();
+  } catch (err) {
+    listEl.textContent = err instanceof Error ? err.message : "request failed";
+  }
+});
+
+async function listWatches() {
   const registry = registryPda(authority());
   const rows = await connection.getProgramAccounts(PROGRAM_ID, {
     filters: [
@@ -73,7 +81,7 @@ document.querySelector("#refresh")?.addEventListener("click", async () => {
     item.textContent = target ?? row.pubkey.toBase58();
     listEl.append(item);
   }
-});
+}
 
 async function onClick(fn: () => Promise<void>) {
   try {
@@ -101,6 +109,10 @@ document.querySelector("#simulate-remove")?.addEventListener("click", () =>
 
 signBtn.addEventListener("click", async () => {
   if (!session || !lastTx) return;
-  await session.signTransaction(lastTx);
-  simEl.textContent = `${simEl.textContent}\nsigned`;
+  try {
+    await session.signTransaction(lastTx);
+    simEl.textContent = `${simEl.textContent}\nsigned`;
+  } catch (err) {
+    simEl.textContent = err instanceof Error ? err.message : "signing failed";
+  }
 });

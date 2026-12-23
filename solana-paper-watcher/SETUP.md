@@ -1,8 +1,14 @@
-# Setup — solana_agent / working
+# Setup — solana-paper-watcher
 
-Working agent. Paper quote, kill switch, 7-day seen file. When MIN_SOL or a mint allowlist is set, the gate runs; a passing alert then includes that note. No key.
+Alerts with an optional paper quote, a kill switch and a 7-day seen file. When `MIN_SOL` or a mint allowlist is set, passing alerts include that note. No key.
 
-1. pip install -r requirements.txt
-2. cp .env.example .env and fill WATCH_ADDRESSES
-3. python agent.py
-4. Set DRY_RUN=0 only after the print looks right.
+The script reads environment variables, not the `.env` file itself, so load the file into the shell first:
+
+```bash
+cp .env.example .env            # then set WATCH_ADDRESSES
+pip install -r requirements.txt
+set -a; . ./.env; set +a
+python agent.py
+```
+
+Set `DRY_RUN=0` only after the printed alerts look right.

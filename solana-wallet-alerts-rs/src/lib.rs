@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -125,20 +126,29 @@ pub fn targets_from_program_accounts(result: &Value) -> Vec<String> {
     out
 }
 
-pub fn parse_args(argv: &[String]) -> Args {
+/// Accepts `--registry PUBKEY` and `--registry=PUBKEY`. Anything else is an error: ignoring it
+/// would silently watch WATCH_ADDRESSES instead of the registry the user asked for.
+pub fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut registry = String::new();
-    let mut index = 0;
-    while index < argv.len() {
-        if argv[index] == "--registry" {
-            if let Some(value) = argv.get(index + 1) {
-                registry = value.clone();
-                index += 2;
-                continue;
-            }
+    let mut args = argv.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--registry" {
+            registry = args.next().ok_or("--registry needs a public key")?.clone();
+        } else if let Some(value) = arg.strip_prefix("--registry=") {
+            registry = value.to_string();
+        } else {
+            return Err(format!("unknown argument: {arg}"));
         }
-        index += 1;
     }
-    Args { registry }
+    Ok(Args { registry })
+}
+
+/// POLL_S in seconds. Missing, malformed, negative or non-finite values fall back to 15 s.
+pub fn poll_interval(raw: &str) -> Duration {
+    raw.parse::<f64>()
+        .ok()
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .unwrap_or(Duration::from_secs(15))
 }
 
 pub fn partition_watches(addrs: &[&str]) -> (Vec<String>, Vec<String>) {

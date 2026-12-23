@@ -1,7 +1,6 @@
 """
-Scraper — Working
-httpx + optional Playwright behind config flag. Default httpx.
-Blocked-page check. List-item extraction.
+Config-driven scraper: CSS-selector fields, list items, next-page links, CSV or JSON output.
+Uses httpx, or Playwright when the config asks for it. Stops on block pages and HTTP errors.
 """
 import asyncio
 import csv
@@ -143,6 +142,10 @@ class Scraper:
                     log.error("blocked %s status=%s len=%s — stop", url, status, len(html or ""))
                     errors.append(f"blocked:{url}")
                     break
+                if status >= 400:  # an error page is not data
+                    log.error("http %s on %s — stop", status, url)
+                    errors.append(f"http_{status}:{url}")
+                    break
                 soup = BeautifulSoup(html, "lxml")
                 if page < self.cfg.resume_from:
                     log.info("resume skip page %s", page)
@@ -172,7 +175,7 @@ class Scraper:
             page += 1
             if url and page < self.cfg.max_pages:
                 await asyncio.sleep(self.cfg.rate_limit_s)
-        if self.cfg.resume_from > 0 and collected == 0 and not any(str(e).startswith("blocked:") for e in errors):
+        if self.cfg.resume_from > 0 and collected == 0 and not errors:
             errors.append("resume_from not reached; set next_page_selector")
         if not self.cfg.dry_run and res_rows:
             self._write(res_rows)

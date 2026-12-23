@@ -1,9 +1,5 @@
 package relay;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,12 +13,18 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @RestController
 public class RelayController {
     static final int MAX_BODY = 1_000_000;
-    // {"a":1}{"b":2} is not one JSON object; Jackson accepts it unless told otherwise.
-    private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    // {"a":1}{"b":2} is not one JSON object, so anything after the first value is an error.
+    private final JsonMapper mapper =
+            JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
     private final Path out;
     private final Path kill;
     private final String token;
@@ -54,7 +56,7 @@ public class RelayController {
             JsonNode node = mapper.readTree(raw.length == 0 ? "{}".getBytes(StandardCharsets.UTF_8) : raw);
             if (!(node instanceof ObjectNode obj)) return error(400, "json object required");
             JsonNode text = obj.get("text");
-            String echo = text == null || text.isNull() ? "" : text.isValueNode() ? text.asText() : text.toString();
+            String echo = text == null || text.isNull() ? "" : text.isValueNode() ? text.asString() : text.toString();
             // Cut by code point so that a surrogate pair is never split.
             if (echo.codePointCount(0, echo.length()) > 200) echo = echo.substring(0, echo.offsetByCodePoints(0, 200));
             Map<String, Object> row = new LinkedHashMap<>();
@@ -62,7 +64,7 @@ public class RelayController {
             row.put("echo", echo);
             append(row);
             return ResponseEntity.ok(row);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (JacksonException e) {
             return error(400, "invalid json");
         } catch (Exception e) {
             Map<String, Object> row = new LinkedHashMap<>();

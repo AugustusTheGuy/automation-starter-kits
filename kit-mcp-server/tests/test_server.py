@@ -21,7 +21,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.delenv("LLM_ENDPOINT", raising=False)
     import server as s
     monkeypatch.setattr(s, "LOG_ROOT", tmp_path.resolve())
-    (tmp_path / "runs.jsonl").write_text('{"ok": true, "echo": "a"}\n{"ok": false, "error": "x"}\nnot json\n{"ok": true, "echo": "b"}\n')
+    (tmp_path / "runs.jsonl").write_text('{"ok": true, "echo": "a"}\n{"ok": false, "error": "x"}\nnot json\n[1]\nnull\n{"ok": true, "echo": "b"}\n')
     return s
 
 
@@ -51,7 +51,7 @@ def test_lists_tools(server):
 def test_tail_relay_log(server):
     p = payload(call(server, "tail_relay_log", {"path": "runs.jsonl", "n": 2}))
     assert [r.get("echo") for r in p["rows"]] == [None, "b"]
-    assert p["total_ok"] == 2 and p["total_failed"] == 1 and p["unparseable_lines"] == 1
+    assert p["total_ok"] == 2 and p["total_failed"] == 1 and p["unparseable_lines"] == 3
 
 
 def test_tail_rejects_path_escape(server):

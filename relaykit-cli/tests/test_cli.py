@@ -26,8 +26,34 @@ def test_sign_and_verify_roundtrip(monkeypatch, capsys):
 
 def test_missing_secret_env_is_an_error(monkeypatch):
     monkeypatch.delenv("RELAY_HMAC_SECRET", raising=False)
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as e:
         cli.main(["sign", "--data", "{}"])
+    assert e.value.code == 2
+
+
+def test_verify_rejects_a_non_ascii_signature(monkeypatch):
+    monkeypatch.setenv("RELAY_HMAC_SECRET", "s3cret")
+    assert cli.main(["verify", "--data", "{}", "--signature", "sha256=é"]) == 1
+
+
+def test_usage_errors_exit_2_without_a_traceback(tmp_path, capsys):
+    missing = str(tmp_path / "missing.json")
+    assert cli.main(["stats", missing]) == 2
+    assert cli.main(["send", "http://127.0.0.1:9/", "--file", missing]) == 2
+    assert cli.main(["send", "not-a-url", "--data", "{}"]) == 2
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_send_retries_a_truncated_response():
+    import http.client
+    calls = []
+
+    def opener(req, timeout):
+        calls.append(1)
+        raise http.client.IncompleteRead(b"")
+
+    status, _, attempts = cli.send("http://127.0.0.1/", b"{}", {}, retries=3, sleep=lambda s: None, opener=opener)
+    assert (status, attempts, len(calls)) == (0, 3, 3)
 
 
 def test_backoff_caps():

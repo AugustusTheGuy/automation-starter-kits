@@ -1,8 +1,7 @@
 """
-Solana Agent — Working
-Alert + paper quote. No private keys. No signing.
+Solana watcher: alerts plus an optional paper quote. No private keys. No signing.
 
-Why this beats the usual Telegram tracker script:
+What it does:
 - Dry-run default (prints before any Telegram send)
 - Kill switch: touch KILL or set KILL_SWITCH=1
 - Seen signatures persisted with timestamps; entries older than 7 days drop
@@ -86,6 +85,18 @@ logging.basicConfig(
     handlers=[logging.FileHandler(LOG_PATH), logging.StreamHandler()],
 )
 log = logging.getLogger("sol_agent_working")
+# httpx logs every request URL at INFO. Those URLs contain the Telegram bot token and any RPC API key.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
+def describe(e: Exception) -> str:
+    """Error text that is safe to log: httpx messages can contain the full RPC URL, including an API key."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"HTTP {e.response.status_code}"
+    if isinstance(e, httpx.HTTPError):
+        return type(e).__name__
+    return str(e)
 
 
 def killed() -> bool:
@@ -132,7 +143,7 @@ class WorkingAgent:
         self.seen: dict[str, float] = {}
         self.rpc_idx = 0
         self.window: dict[str, tuple[float, list[str]]] = {}
-        self.quote_cache: dict[str, tuple[float, str]] = {}
+        self.quote_cache: dict[str, tuple[float, str, float]] = {}  # mint -> (time, text, ttl)
         self._load_seen()
 
     def _load_seen(self) -> None:
@@ -171,7 +182,7 @@ class WorkingAgent:
             except Exception as e:
                 last = e
                 self.rpc_idx += 1
-                log.warning("rpc fail %s: %s", url, e)
+                log.warning("rpc fail %s: %s", httpx.URL(url).host, describe(e))
         raise last or RuntimeError("all rpcs failed")
 
     async def paper_quote(self, mint: str) -> str:
@@ -201,7 +212,7 @@ class WorkingAgent:
             else:
                 text = f"quote status {r.status_code}"
         except Exception as e:
-            text = f"quote err {e}"
+            text = f"quote err {describe(e)}"
         self.quote_cache[mint] = (now, text, QUOTE_TTL if ok else 5)
         return text
 
@@ -215,7 +226,7 @@ class WorkingAgent:
                 [sig, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}],
             )
         except Exception as e:
-            log.warning("gate %s: %s", sig[:8], e)
+            log.warning("gate %s: %s", sig[:8], describe(e))
             return None
         tx = data.get("result")
         if not tx:
@@ -290,10 +301,10 @@ class WorkingAgent:
                 try:
                     await self.bot.send_message(chat_id=TG_CHAT, text=line[:4000])
                 except Exception as e:
-                    log.error("telegram: %s", e)
+                    log.error("telegram: %s", type(e).__name__)
+                    continue  # not marked as seen, so the next poll tries again
             else:
                 print("[DRY]" if DRY else "[LOCAL]", line)
-        for alert in batch:
             self.seen[f"{alert.addr}|{alert.sig}"] = now
         self._save_seen()
 
@@ -322,7 +333,7 @@ class WorkingAgent:
                 try:
                     batch.extend(await self.collect(addr))
                 except Exception as e:
-                    log.error("poll %s: %s", short_addr(addr), e)
+                    log.error("poll %s: %s", short_addr(addr), describe(e))
             if batch:
                 await self.emit(batch)
             await asyncio.sleep(POLL_S)

@@ -1,8 +1,7 @@
 """
-Solana Alert — Working
-Paper/alert only. No private keys.
+Read-only Solana wallet alerts. No private keys.
 Seen signatures persist for 7 days. Kill via KILL file or KILL_SWITCH=1.
-Single public RPC. Professional adds RPC failover.
+One RPC endpoint (SOLANA_RPC). ../solana-paper-watcher adds an RPC fallback list.
 """
 import argparse
 import asyncio
@@ -18,6 +17,9 @@ import httpx
 
 log = logging.getLogger("sol_alert_working")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+# httpx logs every request URL at INFO. Those URLs contain the Telegram bot token and any RPC API key.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 RPC = os.getenv("SOLANA_RPC", "https://api.mainnet-beta.solana.com")
 TG_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
@@ -90,6 +92,15 @@ def parse_args(argv=None):
         help="Registry account pubkey. Targets are read with getProgramAccounts.",
     )
     return parser.parse_args(argv)
+
+
+def describe(e: Exception) -> str:
+    """Error text that is safe to log: httpx messages can contain the full RPC URL, including an API key."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"HTTP {e.response.status_code}"
+    if isinstance(e, httpx.HTTPError):
+        return type(e).__name__
+    return str(e)
 
 
 def killed() -> bool:
@@ -171,7 +182,7 @@ class AlertBot:
                 [sig, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}],
             )
         except Exception as e:
-            log.warning("gate %s: %s", sig[:8], e)
+            log.warning("gate %s: %s", sig[:8], describe(e))
             return None
         tx = data.get("result")
         if not tx:
@@ -224,7 +235,7 @@ class AlertBot:
                     await self.bot.send_message(chat_id=TG_CHAT, text=msg)
                     delivered = True
                 except Exception as e:
-                    log.error("telegram: %s", e)
+                    log.error("telegram: %s", type(e).__name__)
             else:
                 print("[DRY]" if DRY else "[LOCAL]", msg)
                 delivered = True
@@ -243,7 +254,7 @@ class AlertBot:
             try:
                 found = await fetch_registry_watches(self.rpc, REGISTRY_PROGRAM, self.registry)
             except Exception as e:
-                log.error("registry read failed: %s", e)
+                log.error("registry read failed: %s", describe(e))
                 return
             good = [addr for addr in found if valid_pubkey(addr)]
             bad = []
@@ -264,7 +275,7 @@ class AlertBot:
                 try:
                     await self.poll_address(addr)
                 except Exception as e:
-                    log.error("poll %s: %s", short_addr(addr), e)
+                    log.error("poll %s: %s", short_addr(addr), describe(e))
             await asyncio.sleep(float(os.getenv("POLL_S", "15")))
         log.warning("kill switch triggered — clean exit")
 

@@ -1,6 +1,5 @@
 """
-AI Agent — Working
-Same dry-run call as Standard, plus a JSON-lines trace in agent.log.
+Single-call agent over local .txt docs: dry run without a key, JSON-lines trace in agent.log.
 Approval is read from a terminal. A non-interactive run stays unapproved.
 """
 import json
@@ -72,7 +71,7 @@ def run(question: str, docs_dir: str = "docs") -> dict:
     docs = ""
     p = Path(docs_dir)
     if p.exists():
-        for f in list(p.glob("*.txt"))[:5]:
+        for f in sorted(p.glob("*.txt"))[:5]:
             docs += f.read_text(encoding="utf-8", errors="replace")[:2000] + "\n"
     messages = [
         {"role": "system", "content": "Answer only from the docs. If missing, say so."},

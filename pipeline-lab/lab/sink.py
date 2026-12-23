@@ -20,12 +20,13 @@ def drain(consumer, insert, batch_size: int = 500, max_batches: int | None = Non
                 continue
             try:
                 rows.append(to_row(m.value()))
-            except (ValueError, KeyError):
+            except (ValueError, KeyError, TypeError, AttributeError):
                 continue  # poison message: skip (a real system would dead-letter it)
         if rows:
             insert(rows)
-            consumer.commit(asynchronous=False)
             total += len(rows)
+        if any(not m.error() for m in msgs):  # also moves past a batch of only poison messages
+            consumer.commit(asynchronous=False)
         batches += 1
     return total
 

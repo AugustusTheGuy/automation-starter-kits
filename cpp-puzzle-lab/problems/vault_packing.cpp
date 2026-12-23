@@ -3,10 +3,12 @@
 // n items, each with weight w[i] and value v[i]. Choose a subset whose total weight
 // is at most W and whose total value is maximised. Print that maximum value.
 //
-// Input:  n W (0 <= n <= 500, 0 <= W <= 10000), then n lines w v (0 <= w <= 1e9, 0 <= v <= 1e9).
+// Input:  n W (0 <= n <= 500, 0 <= W <= 10000), then n lines w v (0 <= w, v <= 1e9).
 // Output: one integer.
-// Complexity: O(n*W) time, O(W) memory. Total value <= 500 * 1e9 fits in 64-bit.
-// Edge cases: n = 0 or W = 0 prints 0; zero-weight items are always taken if valuable.
+// Complexity: O(n*W) time, O(n + W) memory.
+// Range: the total value is at most 500 * 1e9 = 5e11, which needs 64 bits.
+// Edge cases: n = 0 prints 0; zero-weight items are taken even when W = 0.
+#include <exception>
 #include <iostream>
 #include <vector>
 
@@ -14,18 +16,18 @@
 
 int main() {
     puzzle::StreamGuard guard(std::cin);
-    puzzle::Reader in(std::cin);
     try {
-        int n = in.need_int<int>();
-        long long W = in.need_int<long long>();
-        if (n < 0 || W < 0 || W > 10000) throw std::runtime_error("n/W out of range");
-        std::vector<long long> w(static_cast<std::size_t>(n)), v(static_cast<std::size_t>(n));
-        for (int i = 0; i < n; ++i) {
-            w[static_cast<std::size_t>(i)] = in.need_int<long long>();
-            v[static_cast<std::size_t>(i)] = in.need_int<long long>();
-            if (w[static_cast<std::size_t>(i)] < 0 || v[static_cast<std::size_t>(i)] < 0) throw std::runtime_error("negative item");
+        constexpr long long MAX_VALUE = 1'000'000'000;
+        puzzle::Reader in(std::cin);
+        const int n = in.need_int<int>(0, 500);
+        const auto capacity = in.need_int<long long>(0, 10'000);
+        std::vector<long long> weight(puzzle::idx(n)), value(puzzle::idx(n));
+        for (std::size_t i = 0; i < weight.size(); ++i) {
+            weight[i] = in.need_int<long long>(0, MAX_VALUE);
+            value[i] = in.need_int<long long>(0, MAX_VALUE);
         }
-        std::cout << puzzle::knapsack_01(w, v, W) << '\n';
+        in.need_end();
+        std::cout << puzzle::knapsack_01(weight, value, capacity) << '\n';
     } catch (const std::exception& ex) {
         std::cerr << "input error: " << ex.what() << '\n';
         return 2;

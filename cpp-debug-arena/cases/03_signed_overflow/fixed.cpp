@@ -1,7 +1,10 @@
-// Fixed: compute the midpoint as lo + (hi - lo) / 2, which never overflows when
-// 0 <= lo <= hi. Widen to long long as a second line of defence.
+// Fixed: std::midpoint (C++20) never overflows and rounds towards its first argument.
+// Before C++20 the usual form is lo + (hi - lo) / 2, which is safe here because 0 <= lo <= hi,
+// but hi - lo itself overflows if lo can be very negative.
+#include <numeric>
+
 int midpoint(int lo, int hi) {
-    return static_cast<int>(lo + (static_cast<long long>(hi) - lo) / 2);
+    return std::midpoint(lo, hi);
 }
 
 int binary_search_index(const int* a, int n, int x) {

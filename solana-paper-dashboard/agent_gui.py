@@ -1,6 +1,5 @@
 """
-Solana Agent GUI — Working
-Paper auto-trade + clean local web GUI.
+Local web dashboard that records paper positions for new activity on watched addresses.
 No private keys. No live signing. Each new signature appends an open paper row.
 
 Run: python agent_gui.py
@@ -280,7 +279,7 @@ async function refresh() {
   const s = await r.json();
   document.getElementById('status').textContent = s.running ? 'running · paper' : 'stopped';
   document.getElementById('watch').innerHTML = s.watch.map(a => `<li>${esc(a.slice(0,6))}…${esc(a.slice(-4))}</li>`).join('') || '<li class="muted">none</li>';
-  document.querySelector('#pos tbody').innerHTML = s.positions.slice(0,20).map(p => `<tr><td>${esc(String(p.addr||'').slice(0,6))}…</td><td class="ok">${esc(p.side)}</td><td>${esc(p.size_sol)}</td><td>${esc(String(p.opened||'').slice(11,19))}</td></tr>`).join('');
+  document.querySelector('#pos tbody').innerHTML = s.positions.slice(-20).reverse().map(p => `<tr><td>${esc(String(p.addr||'').slice(0,6))}…</td><td class="ok">${esc(p.side)}</td><td>${esc(p.size_sol)}</td><td>${esc(String(p.opened||'').slice(11,19))}</td></tr>`).join('');
   document.getElementById('log').innerHTML = s.log.slice(0,15).map(l => `<li><span class="muted">${esc(String(l.ts||'').slice(11,19))}</span> ${esc(l.msg)}</li>`).join('');
   } catch (e) {}
 }
@@ -310,7 +309,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def _local(self) -> bool:
+        """Refuse other websites: a page open in the same browser could otherwise post here
+        (cross-site request) or read the state (DNS rebinding)."""
+        hosts = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
+        origin = self.headers.get("Origin")
+        if self.headers.get("Host") in hosts and (origin is None or origin.removeprefix("http://") in hosts):
+            return True
+        self._json(403, {"error": "local requests only"})
+        return False
+
     def do_GET(self):
+        if not self._local():
+            return
         if self.path == "/" or self.path.startswith("/?"):
             b = HTML.encode()
             self.send_response(200)
@@ -340,12 +351,15 @@ class Handler(BaseHTTPRequestHandler):
         return data if isinstance(data, dict) else None
 
     def do_POST(self):
+        if not self._local():
+            return
         data = self._body()
         if data is None:
             self._json(400, {"error": "json object required"})
             return
         if self.path == "/api/watch":
-            addr = (data.get("addr") or "").strip()
+            addr = data.get("addr")
+            addr = addr.strip() if isinstance(addr, str) else ""
             if not valid_pubkey(addr):
                 self._json(400, {"error": "invalid public address"})
                 return

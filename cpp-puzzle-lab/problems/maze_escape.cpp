@@ -1,13 +1,18 @@
-// Maze Escape (BFS on a grid graph).
+// Maze Escape (BFS on an implicit grid graph).
 //
 // A maze is an R x C grid. '.' is open, '#' is a wall, 'S' is the start, 'E' is the exit.
 // Each move goes up/down/left/right to an open cell. Print the minimum number of moves
 // from S to E, or -1 if E cannot be reached.
 //
-// Input:  R C (1 <= R, C <= 1000), then R rows of C characters.
+// Input:  R C (1 <= R, C <= 1000), then R rows of C characters with exactly one S and one E.
 // Output: one integer.
-// Complexity: O(R*C) time and memory.
+// Complexity: O(R*C) time and memory. Neighbours are computed from the coordinates, so no
+// adjacency list is built. A border of walls removes the bounds checks from the inner loop.
+#include <array>
+#include <exception>
 #include <iostream>
+#include <queue>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -15,35 +20,47 @@
 
 int main() {
     puzzle::StreamGuard guard(std::cin);
-    puzzle::Reader in(std::cin);
     try {
-        int R = in.need_int<int>(), C = in.need_int<int>();
-        if (R < 1 || C < 1 || R > 1000 || C > 1000) throw std::runtime_error("grid size out of constraints");
-        std::vector<std::string> g(static_cast<std::size_t>(R));
-        int s = -1, e = -1;
-        for (int r = 0; r < R; ++r) {
-            if (!in.read_token(g[static_cast<std::size_t>(r)]) || static_cast<int>(g[static_cast<std::size_t>(r)].size()) != C)
-                throw std::runtime_error("bad grid row");
-            for (int c = 0; c < C; ++c) {
-                char ch = g[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)];
-                if (ch == 'S') s = r * C + c;
-                if (ch == 'E') e = r * C + c;
+        puzzle::Reader in(std::cin);
+        const int rows = in.need_int<int>(1, 1000), cols = in.need_int<int>(1, 1000);
+        const int width = cols + 2;
+        std::vector<char> grid(puzzle::idx((rows + 2) * width), '#');
+        int start = -1, exit_cell = -1;
+        for (int r = 1; r <= rows; ++r) {
+            const std::string row = in.need_token();
+            if (row.size() != puzzle::idx(cols)) throw std::runtime_error("grid row has the wrong length");
+            for (int c = 1; c <= cols; ++c) {
+                const char ch = row[puzzle::idx(c - 1)];
+                const int cell = r * width + c;
+                if (ch == 'S' || ch == 'E') {
+                    int& marker = ch == 'S' ? start : exit_cell;
+                    if (marker != -1) throw std::runtime_error("more than one S or E");
+                    marker = cell;
+                } else if (ch != '.' && ch != '#') {
+                    throw std::runtime_error("unknown grid character");
+                }
+                grid[puzzle::idx(cell)] = ch;
             }
         }
-        if (s < 0 || e < 0) throw std::runtime_error("missing S or E");
-        puzzle::Graph graph(R * C);
-        const int dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
-        auto open = [&](int r, int c) { return g[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)] != '#'; };
-        for (int r = 0; r < R; ++r)
-            for (int c = 0; c < C; ++c) {
-                if (!open(r, c)) continue;
-                for (int k = 0; k < 4; ++k) {
-                    int nr = r + dr[k], nc = c + dc[k];
-                    if (nr >= 0 && nr < R && nc >= 0 && nc < C && open(nr, nc) && (nr > r || nc > c))
-                        graph.add_edge(r * C + c, nr * C + nc);
-                }
+        in.need_end();
+        if (start == -1 || exit_cell == -1) throw std::runtime_error("missing S or E");
+
+        const std::array<int, 4> steps{-width, width, -1, 1};
+        std::vector<int> dist(grid.size(), -1);
+        std::queue<int> q;
+        dist[puzzle::idx(start)] = 0;
+        q.push(start);
+        while (!q.empty() && dist[puzzle::idx(exit_cell)] == -1) {
+            const int cell = q.front();
+            q.pop();
+            for (const int step : steps) {
+                const int next = cell + step;
+                if (grid[puzzle::idx(next)] == '#' || dist[puzzle::idx(next)] != -1) continue;
+                dist[puzzle::idx(next)] = dist[puzzle::idx(cell)] + 1;
+                q.push(next);
             }
-        std::cout << puzzle::bfs(graph, s)[static_cast<std::size_t>(e)] << '\n';
+        }
+        std::cout << dist[puzzle::idx(exit_cell)] << '\n';
     } catch (const std::exception& ex) {
         std::cerr << "input error: " << ex.what() << '\n';
         return 2;

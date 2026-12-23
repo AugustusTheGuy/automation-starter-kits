@@ -1,13 +1,14 @@
 // Package relay is a Go port of the webhook relay in this repo (webhook-relay/, java-relay/).
 //
 // Contract (same as java-relay): POST / accepts a JSON object up to 1,000,000 bytes, appends a
-// JSON-lines row, GET /health reports status, a KILL file makes every route return 503, and an
+// JSON-lines row, GET /health reports status, a KILL file makes / and /health return 503, and an
 // optional bearer token guards writes. Added here: HMAC-SHA256 body signatures, Idempotency-Key
 // de-duplication, and optional forwarding to a downstream URL with retries and backoff.
 package relay
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -33,7 +34,7 @@ const SignatureHeader = "X-Relay-Signature"
 // Config holds the relay settings. Zero values disable the optional features.
 type Config struct {
 	OutPath    string        // JSON-lines log file
-	KillPath   string        // if this file exists, every route returns 503
+	KillPath   string        // if this file exists, / and /health return 503
 	Token      string        // optional bearer token for POST
 	HMACSecret string        // optional HMAC-SHA256 secret for POST bodies
 	ForwardURL string        // optional downstream URL to forward accepted bodies to
@@ -43,18 +44,21 @@ type Config struct {
 	Client     *http.Client  // HTTP client for forwarding (default 10s timeout)
 }
 
+// stored is the response to a successful request, kept for replays.
 type stored struct {
-	code int
 	body []byte
 	at   time.Time
 }
 
 // Server is an http.Handler implementing the relay.
 type Server struct {
-	cfg  Config
-	mu   sync.Mutex // guards log writes and the idempotency map
-	idem map[string]stored
-	now  func() time.Time
+	cfg   Config
+	logMu sync.Mutex // serializes log writes
+	mu    sync.Mutex // guards idem and inFlight
+	idem  map[string]stored
+	// inFlight holds a channel per Idempotency-Key being processed, closed when it finishes.
+	inFlight map[string]chan struct{}
+	now      func() time.Time
 
 	requests, accepted, rejected, replays, forwardFailures atomic.Int64
 }
@@ -74,7 +78,7 @@ func New(cfg Config) *Server {
 		cfg.Retry = DefaultRetry()
 	}
 	cfg.Token = strings.TrimSpace(cfg.Token)
-	return &Server{cfg: cfg, idem: map[string]stored{}, now: time.Now}
+	return &Server{cfg: cfg, idem: map[string]stored{}, inFlight: map[string]chan struct{}{}, now: time.Now}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -141,18 +145,12 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 		raw = []byte("{}")
 	}
 	var obj map[string]any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if err := dec.Decode(&obj); err != nil || obj == nil {
-		var any0 any
-		if json.Unmarshal(raw, &any0) == nil {
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		if json.Valid(raw) {
 			s.fail(w, 400, "json object required")
 		} else {
 			s.fail(w, 400, "invalid json")
 		}
-		return
-	}
-	if dec.More() {
-		s.fail(w, 400, "invalid json")
 		return
 	}
 
@@ -162,12 +160,18 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, 400, "idempotency key too long")
 			return
 		}
-		if prev, ok := s.lookup(key); ok {
-			s.replays.Add(1)
-			w.Header().Set("Idempotent-Replay", "true")
-			writeRaw(w, prev.code, prev.body)
+		prev, replay, err := s.claim(r.Context(), key)
+		if err != nil {
+			s.fail(w, 503, "request canceled")
 			return
 		}
+		if replay {
+			s.replays.Add(1)
+			w.Header().Set("Idempotent-Replay", "true")
+			writeRaw(w, 200, prev.body)
+			return
+		}
+		defer s.release(key)
 	}
 
 	row := map[string]any{"ok": true, "echo": echo(obj["text"])}
@@ -191,11 +195,12 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, _ := json.Marshal(row)
-	if key != "" {
-		s.remember(key, stored{code: code, body: body, at: s.now()})
-	}
 	if code == 200 {
 		s.accepted.Add(1)
+		if key != "" {
+			// Failures are not remembered, so a retry with the same key gets another attempt.
+			s.remember(key, stored{body: body, at: s.now()})
+		}
 	}
 	writeRaw(w, code, body)
 }
@@ -224,6 +229,41 @@ func (s *Server) forward(r *http.Request, raw []byte) error {
 	default:
 		return Permanent(fmt.Errorf("downstream status %d", resp.StatusCode))
 	}
+}
+
+// claim returns the stored response for key, or reserves the key for the caller, who must
+// release it. If the key is already being processed, it waits for that request first, so
+// concurrent duplicates are logged and forwarded once.
+func (s *Server) claim(ctx context.Context, key string) (prev stored, replay bool, err error) {
+	for {
+		if prev, ok := s.lookup(key); ok {
+			return prev, true, nil
+		}
+		s.mu.Lock()
+		busy, ok := s.inFlight[key]
+		if !ok {
+			if _, done := s.idem[key]; done { // finished between lookup and here
+				s.mu.Unlock()
+				continue
+			}
+			s.inFlight[key] = make(chan struct{})
+			s.mu.Unlock()
+			return stored{}, false, nil
+		}
+		s.mu.Unlock()
+		select {
+		case <-busy:
+		case <-ctx.Done():
+			return stored{}, false, ctx.Err()
+		}
+	}
+}
+
+func (s *Server) release(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.inFlight[key])
+	delete(s.inFlight, key)
 }
 
 func (s *Server) lookup(key string) (stored, bool) {
@@ -268,8 +308,8 @@ func (s *Server) appendRow(row map[string]any) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
 	f, err := os.OpenFile(s.cfg.OutPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err

@@ -1,11 +1,10 @@
 import { EventTable } from "@/components/EventTable";
-import { killSwitchOn, loadEvents, summarize } from "@/lib/events";
+import { killSwitchOn, loadEvents } from "@/lib/events";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  const [{ events, unparseable, source, missing }, killed] = await Promise.all([loadEvents(), killSwitchOn()]);
-  const s = summarize(events, unparseable);
+  const [{ events, summary: s, source, missing }, killed] = await Promise.all([loadEvents(), killSwitchOn()]);
   return (
     <main>
       <h1>Relay console</h1>
@@ -16,6 +15,7 @@ export default async function Home() {
       </p>
       <p>
         {s.total} events · {s.ok} ok · {s.failed} failed · {s.retried} retried · {s.unparseable} unparseable lines
+        {events.length < s.total && ` · showing the newest ${events.length}`}
       </p>
       <EventTable events={events} />
     </main>

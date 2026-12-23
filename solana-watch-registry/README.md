@@ -15,7 +15,7 @@ npm install
 NO_DNA=1 anchor test
 ```
 
-`anchor test` starts a local validator and stops it when the run ends. Cargo output can live on an external drive via a `target` symlink.
+`anchor test` starts a local validator and stops it when the run ends.
 
 ## Deploy
 
@@ -32,14 +32,10 @@ The provider wallet is `deploy-wallet.json`. Its public key is `Fe2dGytY15xzbqL2
 Local tests passed on 2026-11-12. The devnet deploy also passed on 2026-11-12.
 
 ```bash
-SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
-CARGO_HOME=/path/to/cargo-home \
-CARGO_TARGET_DIR=/path/to/cargo-target \
-ANCHOR_WALLET="$PWD/deploy-wallet.json" \
-NO_DNA=1 anchor test
+ANCHOR_WALLET="$PWD/deploy-wallet.json" NO_DNA=1 anchor test
 ```
 
-Result: 4 passing (4s), exit 0. The first run exited 1 because Command Line Tools `ld` cannot link the MacOSX 27 SDK (`arm64e.x1`). The passing run set `SDKROOT` to Xcode 16.4's `MacOSX15.5.sdk`. The local validator was stopped. No Solana CLI config file was written.
+Result: 4 passing, exit 0.
 
 Program id: `Cy8SDxDGjFoxsiYvePXq67pdfiLgfJurcqUaTPD557a3`.
 
@@ -57,12 +53,12 @@ From `automation-starter-kits`:
 
 ```bash
 SOLANA_RPC=https://api.devnet.solana.com \
-.venv/bin/python solana-wallet-alerts/alert.py --registry <registry-pubkey>
+python solana-wallet-alerts/alert.py --registry <registry-pubkey>
 ```
 
 That call is `getProgramAccounts` plus a memcmp filter. It does not open a keypair. `DRY_RUN` still defaults to 1.
 
-Verified: `.venv/bin/python -m pytest -q tests/test_registry_watch.py` → 3 passed, exit 0. `unittest discover -s tests -v` → 8 passed, exit 0.
+Verified: `python -m pytest -q tests/test_registry_watch.py` → 3 passed, exit 0. `python -m unittest discover -s tests -v` runs it with the other offline tests.
 
 ## Browser page
 

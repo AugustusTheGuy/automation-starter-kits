@@ -1,5 +1,5 @@
 // Bug: data race. Several threads do ++counter on a plain long with no
-// synchronisation, which is undefined behaviour and loses updates.
+// synchronisation, which is undefined behaviour and can lose updates.
 #include <thread>
 #include <vector>
 

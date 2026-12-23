@@ -72,6 +72,10 @@ func TestPostValidation(t *testing.T) {
 		{"array", "[1,2]", 400, "json object required"},
 		{"string", `"x"`, 400, "json object required"},
 		{"trailing data", `{"a":1}{"b":2}`, 400, "invalid json"},
+		{"trailing brace", `{"a":1}}`, 400, "invalid json"},
+		{"trailing bracket", `{"a":1}]`, 400, "invalid json"},
+		{"trailing space", "{\"a\":1} \n", 200, ""},
+		{"null", "null", 400, "json object required"},
 		{"too large", `{"text":"` + strings.Repeat("a", MaxBody) + `"}`, 413, "body too large"},
 	}
 	for _, tc := range cases {
@@ -169,6 +173,85 @@ func TestIdempotencyReplay(t *testing.T) {
 	}
 	if c := do(s, "POST", `{"text":"x"}`, map[string]string{"Idempotency-Key": "evt-2"}); c.Code != 200 || c.Header().Get("Idempotent-Replay") != "" {
 		t.Fatal("different key replayed")
+	}
+}
+
+// Duplicates that arrive while the first request is still being forwarded must not be forwarded again.
+func TestIdempotencyConcurrentDuplicates(t *testing.T) {
+	const dup = 8
+	var hits atomic.Int32
+	started, finish := make(chan struct{}), make(chan struct{})
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			close(started)
+		}
+		<-finish
+	}))
+	defer down.Close()
+	s, cfg := newTest(t, func(c *Config) { c.ForwardURL = down.URL })
+	h := map[string]string{"Idempotency-Key": "same"}
+	results := make(chan *httptest.ResponseRecorder, dup)
+	go func() { results <- do(s, "POST", `{"text":"x"}`, h) }()
+	<-started
+	for i := 1; i < dup; i++ {
+		go func() { results <- do(s, "POST", `{"text":"x"}`, h) }()
+	}
+	time.Sleep(50 * time.Millisecond) // let the duplicates arrive while the first is in flight
+	close(finish)
+	replays := 0
+	for i := 0; i < dup; i++ {
+		w := <-results
+		if w.Code != 200 {
+			t.Fatalf("code %d: %s", w.Code, w.Body)
+		}
+		if w.Header().Get("Idempotent-Replay") == "true" {
+			replays++
+		}
+	}
+	if hits.Load() != 1 || replays != dup-1 || len(rows(t, cfg.OutPath)) != 1 {
+		t.Fatalf("hits %d replays %d rows %d", hits.Load(), replays, len(rows(t, cfg.OutPath)))
+	}
+	if len(s.inFlight) != 0 {
+		t.Fatalf("%d keys still reserved", len(s.inFlight))
+	}
+}
+
+// A failed forward must not be replayed: the sender's retry gets a new attempt.
+func TestIdempotencyFailureCanBeRetried(t *testing.T) {
+	var up atomic.Bool
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() {
+			w.WriteHeader(503)
+		}
+	}))
+	defer down.Close()
+	s, _ := newTest(t, func(c *Config) { c.ForwardURL = down.URL })
+	h := map[string]string{"Idempotency-Key": "evt-9"}
+	if w := do(s, "POST", "{}", h); w.Code != 502 {
+		t.Fatal(w.Code)
+	}
+	up.Store(true)
+	if w := do(s, "POST", "{}", h); w.Code != 200 || w.Header().Get("Idempotent-Replay") != "" {
+		t.Fatalf("retry after a failure: code %d replay %q", w.Code, w.Header().Get("Idempotent-Replay"))
+	}
+	if w := do(s, "POST", "{}", h); w.Code != 200 || w.Header().Get("Idempotent-Replay") != "true" {
+		t.Fatalf("success was not remembered: code %d", w.Code)
+	}
+}
+
+func TestIdempotencyWaitEndsWithTheRequest(t *testing.T) {
+	s, _ := newTest(t, nil)
+	if _, replay, err := s.claim(context.Background(), "k"); replay || err != nil {
+		t.Fatal(replay, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := httptest.NewRequest("POST", "/", strings.NewReader("{}")).WithContext(ctx)
+	r.Header.Set("Idempotency-Key", "k")
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != 503 {
+		t.Fatal(w.Code)
 	}
 }
 

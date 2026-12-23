@@ -22,9 +22,9 @@ cd relaykit-cli
 pip install .            # or: pip install -e ".[test]" && python -m pytest -q
 ```
 
-## Measured (Linux box, Python 3.13, 2026-12-14)
+## Measured (Linux box, Python 3.13, 2026-12-14; tests rerun 2026-12-23)
 
-- `python -m pytest -q`: 8 passed (sign/verify against the go-relay format, missing-secret error, backoff caps, retry on 503/500 then success with the idempotency key on every attempt, no retry on 401, giving up on an unreachable port, log stats, a send to the real Python relay).
+- `python -m pytest -q`: 11 passed (sign/verify against the go-relay format, a non-ASCII signature, missing-secret and other usage errors, backoff caps, retry on 503/500 then success with the idempotency key on every attempt, no retry on 401, giving up on an unreachable port, retry after a truncated response, log stats, a send to the real Python relay).
 - `python -m build` produced `relaykit-0.1.0-py3-none-any.whl` and `relaykit-0.1.0.tar.gz`; `twine check` PASSED for both.
 - The wheel installed into a clean virtualenv. Against a local `go-relay` with `RELAY_HMAC_SECRET` set, `relaykit send --sign` returned 200 on the first attempt, an unsigned send returned 401 `bad signature` with exit code 1, and `relaykit stats` reported 1 row, 1 ok, 1 with an idempotency key.
 

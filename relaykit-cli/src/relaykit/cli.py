@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import random
@@ -29,7 +30,8 @@ def sign(secret: str, body: bytes) -> str:
 
 
 def verify(secret: str, body: bytes, header: str) -> bool:
-    return hmac.compare_digest(sign(secret, body), header.strip())
+    # Compare bytes: compare_digest raises TypeError for str arguments with non-ASCII characters.
+    return hmac.compare_digest(sign(secret, body).encode(), header.strip().encode(errors="surrogateescape"))
 
 
 def _body(a) -> bytes:
@@ -42,7 +44,8 @@ def _body(a) -> bytes:
 def _secret(name: str) -> str:
     v = os.getenv(name, "")
     if not v:
-        raise SystemExit(f"relaykit: environment variable {name} is not set")
+        print(f"relaykit: environment variable {name} is not set", file=sys.stderr)
+        raise SystemExit(2)
     return v
 
 
@@ -63,7 +66,7 @@ def send(url: str, body: bytes, headers: dict, retries: int, sleep=time.sleep, o
             last = (e.code, e.read(), attempt)
             if e.code != 429 and e.code < 500:
                 return last
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except (OSError, http.client.HTTPException) as e:  # URLError and timeouts are OSErrors
             last = (0, str(e).encode(), attempt)
         if attempt < retries:
             sleep(random.uniform(0, backoff(attempt)))
@@ -133,7 +136,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
-    a = build_parser().parse_args(argv)
+    try:
+        return _run(build_parser().parse_args(argv))
+    except (OSError, ValueError) as e:  # unreadable --file or log, malformed URL
+        print(f"relaykit: {e}", file=sys.stderr)
+        return 2
+
+
+def _run(a) -> int:
     if a.cmd == "sign":
         print(sign(_secret(a.secret_env), _body(a)))
         return 0

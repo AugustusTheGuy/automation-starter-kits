@@ -1,6 +1,6 @@
 """
-Automation — Working
-Webhook in, echo out, failure row written, GET /health.
+Webhook relay on the Python standard library.
+POST / takes a JSON object, appends a row to a JSON-lines log and echoes it. GET /health.
 If the port is busy, set PORT to a free port.
 """
 import json
@@ -21,6 +21,9 @@ class H(BaseHTTPRequestHandler):
         self._send(404, {"ok": False, "error": "not found"})
 
     def _read(self):
+        # http.server does not decode chunked bodies; without this the body would be silently ignored.
+        if self.headers.get("Transfer-Encoding"):
+            return None, 411, "content-length required"
         try:
             n = int(self.headers.get("Content-Length", "0") or 0)
         except ValueError:
@@ -30,7 +33,7 @@ class H(BaseHTTPRequestHandler):
         raw = self.rfile.read(n) if n else b"{}"
         try:
             data = json.loads(raw or b"{}")
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # bad JSON, bad UTF-8, or nesting too deep
             return None, 400, "invalid json"
         if not isinstance(data, dict):
             return None, 400, "json object required"
@@ -81,9 +84,15 @@ class LocalServer(HTTPServer):
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "8787"))
-    print(f"listening :{port} → {OUT}")
     try:
-        LocalServer(("127.0.0.1", port), H).serve_forever()
+        server = LocalServer(("127.0.0.1", port), H)
     except OSError as e:
         print(f"cannot bind 127.0.0.1:{port}: {e}. Set PORT to a free port.", file=sys.stderr)
         sys.exit(1)
+    print(f"listening on 127.0.0.1:{port} → {OUT}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

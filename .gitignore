@@ -24,6 +24,7 @@ id.json
 # Python packaging output
 dist/
 build/
+build-*/
 *.egg-info/
 .pytest_cache/
 

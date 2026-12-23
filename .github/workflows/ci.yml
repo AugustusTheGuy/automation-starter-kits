@@ -350,8 +350,14 @@ jobs:
           if RELAY_HMAC_SECRET=wrong cloud-deploy/scripts/smoke.sh http://localhost:18089; then echo "smoke passed with a wrong secret"; exit 1; fi
 
   cpp:
-    name: C++20 (cpp-puzzle-lab + cpp-debug-arena)
+    name: C++20 (cpp-puzzle-lab + cpp-debug-arena) — ${{ matrix.compiler }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+    env:
+      CXX: ${{ matrix.compiler }}  # warnings are errors in both kits by default
     steps:
       - uses: actions/checkout@v4
       - name: cpp-puzzle-lab (Release)

@@ -18,16 +18,28 @@ Secret values never enter Terraform state: Terraform creates the secret containe
 
 ## Deploy (once an account exists)
 
+Both services start from an image and a secret value that must exist first, so apply in two steps: the registry and the secret, then everything else.
+
 ```bash
 # Google Cloud
 cd cloud-deploy/gcp
-terraform init && terraform apply -var project_id=<project> -var image=<region>-docker.pkg.dev/<project>/relay/go-relay:<tag>
+IMAGE=<region>-docker.pkg.dev/<project>/relay/go-relay:<tag>
+terraform init
+terraform apply -var project_id=<project> -var image="$IMAGE" \
+  -target=google_artifact_registry_repository.relay -target=google_secret_manager_secret.hmac
 printf '%s' "$SECRET" | gcloud secrets versions add go-relay-hmac --data-file=-
+docker build -t "$IMAGE" ../../go-relay && docker push "$IMAGE"
+terraform apply -var project_id=<project> -var image="$IMAGE"
 
 # AWS
 cd cloud-deploy/aws
-terraform init && terraform apply -var image_tag=<tag>      # push the image to the ECR repo first
+terraform init
+terraform apply -var image_tag=<tag> \
+  -target=aws_ecr_repository.relay -target=aws_secretsmanager_secret.hmac
 aws secretsmanager put-secret-value --secret-id go-relay/hmac --secret-string "$SECRET"
+IMAGE=<account>.dkr.ecr.<region>.amazonaws.com/go-relay:<tag>
+docker build -t "$IMAGE" ../../go-relay && docker push "$IMAGE"
+terraform apply -var image_tag=<tag>
 ```
 
 Then set repo variables (`GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_DEPLOYER_SA`, `AWS_DEPLOY_ROLE_ARN`, `AWS_APPRUNNER_SERVICE_ARN`) and the `RELAY_HMAC_SECRET` secret, and run the **deploy-cloud** workflow ([`.github/workflows/deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml)). It builds the image, pushes it tagged with the commit SHA, rolls out a new Cloud Run revision or swaps only the App Runner image (env, secrets and roles stay as Terraform set them), waits for `RUNNING`, and runs the smoke test.
@@ -49,5 +61,5 @@ Checks `/health` 200, unsigned POST 401 (proves the secret is wired), signed POS
 
 ## Not done
 
-- No live deploy: no Google Cloud or AWS account was used, so there is no public service URL and no billing.
+- No live deploy: no Google Cloud or AWS account was used, so there is no public service URL, and the commands above are untested against a real account.
 - The idempotency store is in memory per instance, so with more than one instance a repeated key can land elsewhere; a shared store (Redis, Firestore or DynamoDB) is the next step before relying on replays at scale.

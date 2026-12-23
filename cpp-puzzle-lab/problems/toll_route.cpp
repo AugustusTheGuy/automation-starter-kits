@@ -7,26 +7,29 @@
 // Input:  n m s t (1 <= n <= 2e5, 0 <= m <= 4e5, 1 <= s, t <= n)
 //         then m lines: u v w (1 <= u, v <= n, 0 <= w <= 1e9)
 // Output: one integer.
-// Complexity: O((n + m) log n). Distances fit in 64-bit (<= 4e5 * 1e9 = 4e14).
+// Complexity: O((n + m) log m) time, O(n + m) memory.
+// Range: a shortest path has at most n - 1 roads, so its toll is below 2e14.
+#include <exception>
 #include <iostream>
 
 #include "puzzle/puzzle.hpp"
 
 int main() {
     puzzle::StreamGuard guard(std::cin);
-    puzzle::Reader in(std::cin);
     try {
-        int n = in.need_int<int>(), m = in.need_int<int>(), s = in.need_int<int>(), t = in.need_int<int>();
-        if (n < 1 || m < 0 || s < 1 || s > n || t < 1 || t > n) throw std::runtime_error("parameters out of range");
-        puzzle::Graph g(n);
+        puzzle::Reader in(std::cin);
+        const int n = in.need_int<int>(1, 200'000), m = in.need_int<int>(0, 400'000);
+        const int s = in.need_int<int>(1, n) - 1;
+        const int t = in.need_int<int>(1, n) - 1;
+        puzzle::Graph roads(n);
         for (int i = 0; i < m; ++i) {
-            int u = in.need_int<int>(), v = in.need_int<int>();
-            long long w = in.need_int<long long>();
-            if (u < 1 || u > n || v < 1 || v > n || w < 0) throw std::runtime_error("edge out of range");
-            g.add_edge(u - 1, v - 1, w);
+            const int u = in.need_int<int>(1, n) - 1;
+            const int v = in.need_int<int>(1, n) - 1;
+            roads.add_edge(u, v, in.need_int<long long>(0, 1'000'000'000));
         }
-        long long d = puzzle::dijkstra(g, s - 1)[static_cast<std::size_t>(t - 1)];
-        std::cout << (d >= puzzle::INF ? -1 : d) << '\n';
+        in.need_end();
+        const long long toll = puzzle::dijkstra(roads, s)[puzzle::idx(t)];
+        std::cout << (toll == puzzle::INF ? -1 : toll) << '\n';
     } catch (const std::exception& ex) {
         std::cerr << "input error: " << ex.what() << '\n';
         return 2;

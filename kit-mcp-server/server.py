@@ -73,7 +73,9 @@ def tail_relay_log(path: str = "runs.jsonl", n: int = 20) -> dict:
         for line in f:
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
+                row = None
+            if not isinstance(row, dict):  # valid JSON that is not an object is not a relay row either
                 bad += 1
                 continue
             ok += bool(row.get("ok"))

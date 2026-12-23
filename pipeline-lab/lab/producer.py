@@ -18,12 +18,16 @@ def publish(path: str, source: str, producer) -> int:
         for line in f:
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
+            except ValueError:
+                continue
+            if not isinstance(row, dict):
                 continue
             ev = to_event(row, source)
             producer.produce(TOPIC, key=key_for(ev), value=encode(ev))
             n += 1
-    producer.flush(10)
+    undelivered = producer.flush(10)
+    if undelivered:
+        raise RuntimeError(f"{undelivered} of {n} events were not delivered within 10 s")
     return n
 
 

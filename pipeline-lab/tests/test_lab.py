@@ -34,10 +34,23 @@ class FakeProducer:
 
 def test_publish_skips_bad_lines(tmp_path):
     log = tmp_path / "runs.jsonl"
-    log.write_text('{"ok":true,"echo":"a","idempotency_key":"k1"}\nnot json\n{"ok":false,"error":"x"}\n')
+    log.write_text('{"ok":true,"echo":"a","idempotency_key":"k1"}\nnot json\n[1]\nnull\n{"ok":false,"error":"x"}\n')
     p = FakeProducer()
     assert publish(str(log), "go-relay", p) == 2
     assert [k for _, k, _ in p.sent] == [b"k1", b"go-relay"]
+
+
+def test_publish_reports_undelivered_events(tmp_path):
+    log = tmp_path / "runs.jsonl"
+    log.write_text('{"ok":true}\n')
+    p = FakeProducer()
+    p.flush = lambda timeout: 1
+    with pytest.raises(RuntimeError, match="1 of 1"):
+        publish(str(log), "go-relay", p)
+
+
+def test_attempts_fit_the_uint8_column():
+    assert [to_event({"attempts": a}, "s")["attempts"] for a in (None, 0, 3, 999, "x")] == [1, 1, 3, 255, 1]
 
 
 class Msg:
@@ -71,6 +84,12 @@ def test_drain_batches_and_commits_after_insert():
     c = FakeConsumer([[good(1), good(2), Msg(b"poison")], [good(3)]])
     assert drain(c, inserted.extend, max_batches=3) == 3
     assert c.commits == 2 and len(inserted) == 3
+
+
+def test_drain_moves_past_a_batch_of_only_poison():
+    c = FakeConsumer([[Msg(b"[1]"), Msg(None), Msg(b'{"ts": 5}')], [Msg(None, err="broker down")]])
+    assert drain(c, lambda rows: pytest.fail("nothing to insert"), max_batches=2) == 0
+    assert c.commits == 1  # the poison batch, not the consumer error
 
 
 def test_drain_does_not_commit_when_insert_fails():

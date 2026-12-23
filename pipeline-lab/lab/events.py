@@ -7,6 +7,11 @@ from datetime import datetime, timezone
 TOPIC = "relay-events"
 
 
+def _attempts(value) -> int:
+    """relay_events.attempts is a UInt8; a missing or odd value counts as one attempt."""
+    return max(1, min(value, 255)) if isinstance(value, int) else 1
+
+
 def to_event(row: dict, source: str, now: datetime | None = None) -> dict:
     """Normalise one relay JSON-lines row into the event published on the topic."""
     ts = row.get("ts") or (now or datetime.now(timezone.utc)).isoformat()
@@ -14,7 +19,7 @@ def to_event(row: dict, source: str, now: datetime | None = None) -> dict:
         "ts": ts,
         "source": source,
         "ok": 1 if row.get("ok") else 0,
-        "attempts": int(row.get("attempts") or 1),
+        "attempts": _attempts(row.get("attempts")),
         "idempotency_key": str(row.get("idempotency_key") or ""),
         "error": str(row.get("error") or "")[:200],
     }

@@ -16,6 +16,8 @@ describe("route handlers", () => {
     const body = await res.json();
     expect(body.killed).toBe(false);
     expect(body.events.map((e: { line: number }) => e.line)).toEqual([5, 4]);
+    // The summary covers the whole log, not just the two events returned.
+    expect(body.summary).toEqual({ total: 5, ok: 4, failed: 1, unparseable: 1, retried: 2 });
   });
   it("health turns 503 when the KILL file exists", async () => {
     expect((await health()).status).toBe(200);

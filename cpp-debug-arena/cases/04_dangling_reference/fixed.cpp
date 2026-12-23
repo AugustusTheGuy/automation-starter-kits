@@ -1,4 +1,5 @@
-// Fixed: return the string by value. The move/copy is cheap (and usually elided).
+// Fixed: return the string by value. The object is constructed directly in the caller
+// (guaranteed copy elision), so this costs nothing over the reference.
 #include <string>
 
 std::string label(int code) {
@@ -6,6 +7,5 @@ std::string label(int code) {
 }
 
 std::string describe(int code) {
-    const std::string l = label(code);
-    return "[" + l + "]";
+    return "[" + label(code) + "]";
 }

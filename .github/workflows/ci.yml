@@ -348,3 +348,34 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           RELAY_HMAC_SECRET=ci-secret cloud-deploy/scripts/smoke.sh http://localhost:18089
           if RELAY_HMAC_SECRET=wrong cloud-deploy/scripts/smoke.sh http://localhost:18089; then echo "smoke passed with a wrong secret"; exit 1; fi
+
+  cpp:
+    name: C++20 (cpp-puzzle-lab + cpp-debug-arena)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: cpp-puzzle-lab (Release)
+        run: |
+          cmake -S cpp-puzzle-lab -B build/puzzle -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/puzzle -j
+          ctest --test-dir build/puzzle --output-on-failure
+      - name: cpp-puzzle-lab (ASan + UBSan)
+        run: |
+          cmake -S cpp-puzzle-lab -B build/puzzle-san -DCMAKE_BUILD_TYPE=Debug -DPUZZLE_SANITIZE=ON
+          cmake --build build/puzzle-san -j
+          ctest --test-dir build/puzzle-san --output-on-failure
+      - name: cpp-debug-arena (plain)
+        run: |
+          cmake -S cpp-debug-arena -B build/arena
+          cmake --build build/arena -j
+          ctest --test-dir build/arena --output-on-failure
+      - name: cpp-debug-arena (ASan + UBSan)
+        run: |
+          cmake -S cpp-debug-arena -B build/arena-asan -DARENA_SANITIZER=address
+          cmake --build build/arena-asan -j
+          ctest --test-dir build/arena-asan --output-on-failure
+      - name: cpp-debug-arena (TSan)
+        run: |
+          cmake -S cpp-debug-arena -B build/arena-tsan -DARENA_SANITIZER=thread
+          cmake --build build/arena-tsan -j
+          ctest --test-dir build/arena-tsan --output-on-failure

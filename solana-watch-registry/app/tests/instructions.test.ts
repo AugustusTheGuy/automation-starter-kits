@@ -4,6 +4,7 @@ import {
   PROGRAM_ID,
   addWatchIx,
   initRegistryIx,
+  parseLamports,
   registryPda,
   removeWatchIx,
   setPausedIx,
@@ -15,20 +16,18 @@ const ADD = [46, 204, 2, 157, 62, 4, 247, 72];
 const REMOVE = [63, 90, 140, 178, 113, 251, 150, 66];
 const PAUSE = [91, 60, 125, 192, 176, 225, 166, 218];
 
-describe("instruction builders", () => {
-  const authority = Keypair.generate().publicKey;
-  const target = Keypair.generate().publicKey;
-  const registry = PublicKey.findProgramAddressSync(
-    [Buffer.from("registry"), authority.toBuffer()],
-    PROGRAM_ID,
-  )[0];
-  const entry = PublicKey.findProgramAddressSync(
-    [Buffer.from("watch"), registry.toBuffer(), target.toBuffer()],
-    PROGRAM_ID,
-  )[0];
+const random = async () => (await Keypair.generate()).publicKey;
+const utf8 = new TextEncoder();
+const find = async (...seeds: Uint8Array[]) => (await PublicKey.findProgramAddress(seeds, PROGRAM_ID))[0];
 
-  it("builds init_registry", () => {
-    const ix = initRegistryIx(authority);
+describe("instruction builders", async () => {
+  const authority = await random();
+  const target = await random();
+  const registry = await find(utf8.encode("registry"), authority.toBytes());
+  const entry = await find(utf8.encode("watch"), registry.toBytes(), target.toBytes());
+
+  it("builds init_registry", async () => {
+    const ix = await initRegistryIx(authority);
     expect([...ix.data]).toEqual(INIT);
     expect(ix.programId.equals(PROGRAM_ID)).toBe(true);
     expect(ix.keys.map((k) => k.pubkey.toBase58())).toEqual([
@@ -37,15 +36,18 @@ describe("instruction builders", () => {
       SystemProgram.programId.toBase58(),
     ]);
     expect(ix.keys[1].isSigner).toBe(true);
-    expect(registryPda(authority).equals(registry)).toBe(true);
+    expect((await registryPda(authority)).equals(registry)).toBe(true);
   });
 
-  it("builds add_watch with min lamports and mint", () => {
-    const mint = Keypair.generate().publicKey;
-    const ix = addWatchIx(authority, target, 1_000_000, mint);
-    expect([...ix.data.subarray(0, 8)]).toEqual(ADD);
-    expect(Number(ix.data.readBigUInt64LE(8))).toBe(1_000_000);
-    expect(new PublicKey(ix.data.subarray(16, 48)).equals(mint)).toBe(true);
+  it("builds add_watch with min lamports and mint", async () => {
+    const mint = await random();
+    const min = 2n ** 64n - 1n; // above Number.MAX_SAFE_INTEGER
+    const ix = await addWatchIx(authority, target, min, mint);
+    const data = Uint8Array.from(ix.data);
+    expect(data).toHaveLength(48);
+    expect([...data.subarray(0, 8)]).toEqual(ADD);
+    expect(new DataView(data.buffer).getBigUint64(8, true)).toBe(min);
+    expect(new PublicKey(data.slice(16, 48)).equals(mint)).toBe(true);
     expect(ix.keys.map((k) => k.pubkey.toBase58())).toEqual([
       registry.toBase58(),
       entry.toBase58(),
@@ -53,26 +55,33 @@ describe("instruction builders", () => {
       target.toBase58(),
       SystemProgram.programId.toBase58(),
     ]);
-    expect(watchPda(registry, target).equals(entry)).toBe(true);
+    expect((await watchPda(registry, target)).equals(entry)).toBe(true);
   });
 
-  it("builds remove_watch without the system program", () => {
-    const ix = removeWatchIx(authority, target);
+  it("builds remove_watch without the system program", async () => {
+    const ix = await removeWatchIx(authority, target);
     expect([...ix.data]).toEqual(REMOVE);
     expect(ix.keys).toHaveLength(3);
     expect(ix.keys.some((k) => k.pubkey.equals(SystemProgram.programId))).toBe(false);
   });
 
-  it("builds set_paused", () => {
-    const ix = setPausedIx(authority, true);
-    expect([...ix.data.subarray(0, 8)]).toEqual(PAUSE);
-    expect(ix.data[8]).toBe(1);
-    expect(ix.data).toHaveLength(9);
-    expect(ix.keys.map((k) => k.pubkey.toBase58())).toEqual([
-      registry.toBase58(),
-      authority.toBase58(),
-    ]);
-    expect(ix.keys[1].isSigner).toBe(true);
-    expect(ix.keys[1].isWritable).toBe(false);
+  it("builds set_paused", async () => {
+    for (const paused of [true, false]) {
+      const ix = await setPausedIx(authority, paused);
+      expect([...ix.data]).toEqual([...PAUSE, paused ? 1 : 0]);
+      expect(ix.keys.map((k) => k.pubkey.toBase58())).toEqual([registry.toBase58(), authority.toBase58()]);
+      expect(ix.keys[1].isSigner).toBe(true);
+      expect(ix.keys[1].isWritable).toBe(false);
+    }
+  });
+});
+
+describe("parseLamports", () => {
+  it("accepts u64 values only", () => {
+    expect(parseLamports(" 1000000 ")).toBe(1_000_000n);
+    expect(parseLamports("18446744073709551615")).toBe(2n ** 64n - 1n);
+    for (const bad of ["", "-1", "1.5", "1e6", "abc", "18446744073709551616"]) {
+      expect(() => parseLamports(bad), bad).toThrow();
+    }
   });
 });

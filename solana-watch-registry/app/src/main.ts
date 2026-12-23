@@ -1,14 +1,11 @@
-import { Buffer } from "buffer";
-import { Connection, PublicKey, Transaction } from "@solana/web3.js";
-
-globalThis.Buffer = Buffer;
+import { Connection, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import {
   DEVNET_RPC,
   PROGRAM_ID,
   WATCH_ENTRY_DISC,
   addWatchIx,
   b58encode,
-  initRegistryIx,
+  parseLamports,
   registryPda,
   removeWatchIx,
   setPausedIx,
@@ -34,7 +31,7 @@ function targetKey(): PublicKey {
   return new PublicKey((document.querySelector("#target") as HTMLInputElement).value.trim());
 }
 
-async function simulate(ix: ReturnType<typeof initRegistryIx>) {
+async function simulate(ix: TransactionInstruction) {
   const payer = authority();
   const { blockhash } = await connection.getLatestBlockhash();
   const tx = new Transaction({ recentBlockhash: blockhash, feePayer: payer }).add(ix);
@@ -48,7 +45,7 @@ async function simulate(ix: ReturnType<typeof initRegistryIx>) {
 document.querySelector("#connect")?.addEventListener("click", async () => {
   try {
     session = await connectWallet(window as WalletWindow);
-    statusEl.textContent = `${session.publicKey} via ${session.source}`;
+    statusEl.textContent = session.publicKey;
   } catch (err) {
     statusEl.textContent = err instanceof Error ? err.message : "connect failed";
   }
@@ -63,7 +60,7 @@ document.querySelector("#refresh")?.addEventListener("click", async () => {
 });
 
 async function listWatches() {
-  const registry = registryPda(authority());
+  const registry = await registryPda(authority());
   const rows = await connection.getProgramAccounts(PROGRAM_ID, {
     filters: [
       { memcmp: { offset: 0, bytes: b58encode(WATCH_ENTRY_DISC) } },
@@ -94,17 +91,17 @@ async function onClick(fn: () => Promise<void>) {
 
 document.querySelector("#simulate-add")?.addEventListener("click", () =>
   onClick(async () => {
-    const min = Number((document.querySelector("#min") as HTMLInputElement).value);
-    await simulate(addWatchIx(authority(), targetKey(), min, PublicKey.default));
+    const min = parseLamports((document.querySelector("#min") as HTMLInputElement).value);
+    await simulate(await addWatchIx(authority(), targetKey(), min, PublicKey.default));
   }),
 );
 
 document.querySelector("#simulate-pause")?.addEventListener("click", () =>
-  onClick(() => simulate(setPausedIx(authority(), true))),
+  onClick(async () => simulate(await setPausedIx(authority(), true))),
 );
 
 document.querySelector("#simulate-remove")?.addEventListener("click", () =>
-  onClick(() => simulate(removeWatchIx(authority(), targetKey()))),
+  onClick(async () => simulate(await removeWatchIx(authority(), targetKey()))),
 );
 
 signBtn.addEventListener("click", async () => {

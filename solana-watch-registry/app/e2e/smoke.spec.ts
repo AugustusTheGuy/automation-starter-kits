@@ -1,19 +1,20 @@
 import { expect, test } from "@playwright/test";
 
+type Call = { method: string; params: { message: string } };
+
 const PUB = "Fe2dGytY15xzbqL23RBTT9wCG85CHGtyHCuysiL93uXe";
 
-test("mocked phantom simulates an add and does not sign", async ({ page }) => {
+test("mocked phantom simulates an add and signs only when asked", async ({ page }) => {
   await page.addInitScript((pub) => {
     const key = { toString: () => pub, toBase58: () => pub };
-    (window as unknown as { __signed: number }).__signed = 0;
+    (window as unknown as { __requests: unknown[] }).__requests = [];
     (window as unknown as { phantom: unknown }).phantom = {
       solana: {
         isPhantom: true,
         publicKey: key,
         connect: async () => ({ publicKey: key }),
-        signTransaction: async () => {
-          (window as unknown as { __signed: number }).__signed += 1;
-          throw new Error("sign should not run");
+        request: async (call: unknown) => {
+          (window as unknown as { __requests: unknown[] }).__requests.push(call);
         },
       },
     };
@@ -44,6 +45,9 @@ test("mocked phantom simulates an add and does not sign", async ({ page }) => {
   });
 
   await page.goto("/");
+  await expect(page.locator("#sign")).toBeDisabled();
+  await page.getByRole("button", { name: "List watches" }).click();
+  await expect(page.locator("#watches")).toContainText("Connect Phantom first");
   await page.getByRole("button", { name: "Connect Phantom" }).click();
   await expect(page.locator("#status")).toContainText(PUB);
   await page.locator("#target").fill(PUB);
@@ -51,5 +55,18 @@ test("mocked phantom simulates an add and does not sign", async ({ page }) => {
   await expect(page.locator("#sim")).toContainText("err: null");
   await page.getByRole("button", { name: "List watches" }).click();
   await expect(page.locator("#watches")).toContainText("none");
-  expect(await page.evaluate(() => (window as unknown as { __signed: number }).__signed)).toBe(0);
+
+  const requests = () => page.evaluate(() => (window as unknown as { __requests: Call[] }).__requests);
+  expect(await requests()).toEqual([]); // nothing is signed until the user presses the button
+  await page.getByRole("button", { name: "Sign last simulation" }).click();
+  await expect(page.locator("#sim")).toContainText("signed");
+  const [call, ...rest] = await requests();
+  expect(rest).toEqual([]);
+  expect(call.method).toBe("signTransaction");
+  expect(call.params.message).toMatch(/^[1-9A-HJ-NP-Za-km-z]{200,}$/);
+
+  await page.locator("#min").fill("1.5");
+  await page.getByRole("button", { name: "Simulate add" }).click();
+  await expect(page.locator("#sim")).toContainText("whole number");
+  await expect(page.locator("#sign")).toBeDisabled();
 });

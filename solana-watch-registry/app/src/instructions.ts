@@ -32,67 +32,73 @@ export function b58encode(raw: Uint8Array): string {
   return "1".repeat(pad) + body;
 }
 
-export function registryPda(authority: PublicKey): PublicKey {
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from("registry"), authority.toBuffer()],
-    PROGRAM_ID,
-  )[0];
+const utf8 = new TextEncoder();
+
+async function pda(...seeds: Uint8Array[]): Promise<PublicKey> {
+  return (await PublicKey.findProgramAddress(seeds, PROGRAM_ID))[0];
 }
 
-export function watchPda(registry: PublicKey, target: PublicKey): PublicKey {
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from("watch"), registry.toBuffer(), target.toBuffer()],
-    PROGRAM_ID,
-  )[0];
+export function registryPda(authority: PublicKey): Promise<PublicKey> {
+  return pda(utf8.encode("registry"), authority.toBytes());
 }
 
-function build(data: Buffer, keys: AccountMeta[]): TransactionInstruction {
+export function watchPda(registry: PublicKey, target: PublicKey): Promise<PublicKey> {
+  return pda(utf8.encode("watch"), registry.toBytes(), target.toBytes());
+}
+
+function build(data: Uint8Array, keys: AccountMeta[]): TransactionInstruction {
   return new TransactionInstruction({ programId: PROGRAM_ID, keys, data });
 }
 
-export function initRegistryIx(authority: PublicKey): TransactionInstruction {
-  return build(Buffer.from(INIT), [
-    { pubkey: registryPda(authority), isSigner: false, isWritable: true },
+/** Parses a lamport amount as the program stores it: a whole number that fits a u64. */
+export function parseLamports(text: string): bigint {
+  const digits = text.trim();
+  if (!/^\d+$/.test(digits)) throw new Error("Min lamports must be a whole number");
+  const value = BigInt(digits);
+  if (value > 0xffff_ffff_ffff_ffffn) throw new Error("Min lamports does not fit in 64 bits");
+  return value;
+}
+
+export async function initRegistryIx(authority: PublicKey): Promise<TransactionInstruction> {
+  return build(INIT, [
+    { pubkey: await registryPda(authority), isSigner: false, isWritable: true },
     { pubkey: authority, isSigner: true, isWritable: true },
     { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
   ]);
 }
 
-export function addWatchIx(
+export async function addWatchIx(
   authority: PublicKey,
   target: PublicKey,
-  minLamports: number,
+  minLamports: bigint,
   mint: PublicKey,
-): TransactionInstruction {
-  const data = Buffer.alloc(48);
-  Buffer.from(ADD).copy(data, 0);
-  data.writeBigUInt64LE(BigInt(minLamports), 8);
-  Buffer.from(mint.toBuffer()).copy(data, 16);
-  const registry = registryPda(authority);
+): Promise<TransactionInstruction> {
+  const data = new Uint8Array(48); // discriminator (8) + min_lamports u64 LE (8) + mint (32)
+  data.set(ADD, 0);
+  new DataView(data.buffer).setBigUint64(8, minLamports, true);
+  data.set(mint.toBytes(), 16);
+  const registry = await registryPda(authority);
   return build(data, [
     { pubkey: registry, isSigner: false, isWritable: true },
-    { pubkey: watchPda(registry, target), isSigner: false, isWritable: true },
+    { pubkey: await watchPda(registry, target), isSigner: false, isWritable: true },
     { pubkey: authority, isSigner: true, isWritable: true },
     { pubkey: target, isSigner: false, isWritable: false },
     { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
   ]);
 }
 
-export function removeWatchIx(authority: PublicKey, target: PublicKey): TransactionInstruction {
-  const registry = registryPda(authority);
-  return build(Buffer.from(REMOVE), [
+export async function removeWatchIx(authority: PublicKey, target: PublicKey): Promise<TransactionInstruction> {
+  const registry = await registryPda(authority);
+  return build(REMOVE, [
     { pubkey: registry, isSigner: false, isWritable: false },
-    { pubkey: watchPda(registry, target), isSigner: false, isWritable: true },
+    { pubkey: await watchPda(registry, target), isSigner: false, isWritable: true },
     { pubkey: authority, isSigner: true, isWritable: true },
   ]);
 }
 
-export function setPausedIx(authority: PublicKey, paused: boolean): TransactionInstruction {
-  const data = Buffer.alloc(9);
-  Buffer.from(PAUSE).copy(data, 0);
-  data[8] = paused ? 1 : 0;
-  return build(data, [
-    { pubkey: registryPda(authority), isSigner: false, isWritable: true },
+export async function setPausedIx(authority: PublicKey, paused: boolean): Promise<TransactionInstruction> {
+  return build(Uint8Array.from([...PAUSE, paused ? 1 : 0]), [
+    { pubkey: await registryPda(authority), isSigner: false, isWritable: true },
     { pubkey: authority, isSigner: true, isWritable: false },
   ]);
 }

@@ -25,9 +25,9 @@ RELAY_LOG=../go-relay/runs.jsonl KILL_FILE=../go-relay/KILL npm run dev
 npm test && npm run typecheck && npm run build
 ```
 
-## Measured (Linux box, Node 24, Next.js 15.5.29, 2026-12-14)
+## Measured (Linux box, Node 22, Next.js 16.5.3, 2026-12-23)
 
 - `vitest run`: 6 tests in 3 files passed (log parsing, filtering, the table component with React Testing Library, both route handlers including the 503 KILL case).
-- `tsc --noEmit`: clean.
-- `next build`: compiled successfully; `/` and both API routes are dynamic, first-load JS 103–104 kB.
-- `next start` checked with curl: `/api/health` returned 200 `{"ok":true}`; `/api/events?limit=2` returned the two newest fixture rows; the page showed status "accepting".
+- `tsc --noEmit`: clean. `npm audit`: 0 vulnerabilities.
+- `next build`: compiled successfully; `/` and both API routes are dynamic.
+- 2026-12-14, on Next.js 15: `next start` checked with curl: `/api/health` returned 200 `{"ok":true}`; `/api/events?limit=2` returned the two newest fixture rows; the page showed status "accepting".

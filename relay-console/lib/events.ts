@@ -14,7 +14,7 @@ export type Loaded = { events: RelayEvent[]; summary: Summary; source: string; m
 export async function loadEvents(limit = 200): Promise<Loaded> {
   let text = "";
   try {
-    text = await fs.readFile(logPath(), "utf8");
+    text = await fs.readFile(/*turbopackIgnore: true*/ logPath(), "utf8");
   } catch {
     return { events: [], summary: summarize([], 0), source: logPath(), missing: true };
   }
@@ -31,7 +31,7 @@ export async function killSwitchOn(): Promise<boolean> {
   const p = process.env.KILL_FILE;
   if (!p) return false;
   try {
-    await fs.access(p);
+    await fs.access(/*turbopackIgnore: true*/ p);
     return true;
   } catch {
     return false;

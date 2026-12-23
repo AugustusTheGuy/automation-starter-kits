@@ -1,0 +1,65 @@
+name: Dependency audit
+
+# Checks every lockfile against the public advisory databases once a week and whenever a
+# dependency file changes. Separate from CI, so a newly published advisory does not turn an
+# unrelated build red.
+on:
+  schedule:
+    - cron: "17 13 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["**/package-lock.json", "**/Cargo.lock", "**/go.mod", "**/requirements*.txt", ".github/workflows/audit.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [relay-console, solana-watch-registry, solana-watch-registry/app]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: npm audit --audit-level=low
+        working-directory: ${{ matrix.dir }}
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --file solana-wallet-alerts-rs/Cargo.lock
+      - run: cargo audit --file solana-watch-registry/Cargo.lock
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+      - run: go install golang.org/x/vuln/cmd/govulncheck@latest && govulncheck ./...
+        working-directory: go-relay
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit
+      # CVE-2026-137940 (Pillow) had no fixed release on 2026-12-23. ocr-ingest only opens images
+      # that it renders itself. Remove the exception once a fix is published.
+      - run: |
+          for f in $(git ls-files '*requirements*.txt'); do
+            echo "== $f"
+            pip-audit -r "$f" --ignore-vuln CVE-2026-137940
+          done

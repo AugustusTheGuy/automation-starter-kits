@@ -18,8 +18,8 @@ jobs:
     name: Python (unittest + pytest)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install test deps
@@ -38,12 +38,13 @@ jobs:
       run:
         working-directory: solana-wallet-alerts-rs
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: solana-wallet-alerts-rs
       - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
 
   java:
     name: Java (Maven)
@@ -52,8 +53,8 @@ jobs:
       run:
         working-directory: java-relay
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -61,28 +62,30 @@ jobs:
       - run: mvn -B test
 
   typescript:
-    name: TypeScript (tsc + vitest)
+    name: TypeScript wallet page (tsc + vitest + Playwright)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: solana-watch-registry/app
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: solana-watch-registry/app/package-lock.json
       - run: npm ci
       - run: npx tsc --noEmit
-      - run: npx vitest run
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright test   # uses the Chrome that the runner image ships
 
   docker:
     name: Docker build + smoke (java-relay)
     runs-on: ubuntu-latest
     needs: java
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build image
         run: docker build -t java-relay:ci java-relay
       - name: Run and check /health and POST /
@@ -102,10 +105,10 @@ jobs:
       run:
         working-directory: go-relay
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.22"
+          go-version: "1.27"
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race -cover ./...
@@ -124,15 +127,15 @@ jobs:
       run:
         working-directory: llm-agent-guarded
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
       - name: Eval regression gate
         run: python evals/run_eval.py --json eval-report.json --min-tool-acc 0.9 --min-task-acc 0.8 --min-schema-valid 0.99
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: eval-report
           path: llm-agent-guarded/eval-report.json
@@ -144,8 +147,8 @@ jobs:
       run:
         working-directory: kit-mcp-server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt anyio
@@ -158,8 +161,8 @@ jobs:
       run:
         working-directory: relay-console
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -176,8 +179,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: go
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
       - name: Lint and validate chart
         run: |
           helm lint go-relay/deploy/helm/go-relay
@@ -222,8 +225,8 @@ jobs:
       run:
         working-directory: relay-events-pg
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
@@ -238,14 +241,14 @@ jobs:
       run:
         working-directory: relaykit-cli
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -e ".[test]" build twine
       - run: python -m pytest -q
       - run: python -m build && twine check dist/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: relaykit-dist
           path: relaykit-cli/dist/
@@ -257,7 +260,7 @@ jobs:
       run:
         working-directory: evm-watch-registry
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: foundry-rs/foundry-toolchain@v1
       - run: forge fmt --check
       - run: forge test -vv
@@ -269,15 +272,15 @@ jobs:
       run:
         working-directory: ocr-ingest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr fonts-dejavu-core
       - run: pip install -r requirements.txt httpx
       - run: python -m pytest -q
       - run: python evaluate.py --n 40 --seed 11 --noise scan --out ocr-report.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ocr-report
           path: ocr-ingest/ocr-report.json
@@ -289,8 +292,8 @@ jobs:
       run:
         working-directory: pipeline-lab
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
@@ -304,8 +307,8 @@ jobs:
       run:
         working-directory: pipeline-lab
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
@@ -324,8 +327,8 @@ jobs:
     name: Cloud IaC (Terraform validate + mocked tests) — Cloud Run and App Runner
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.9.8"
       - name: fmt, validate and terraform test (mock providers, no cloud credentials)
@@ -336,9 +339,9 @@ jobs:
             terraform -chdir=cloud-deploy/$d validate
             terraform -chdir=cloud-deploy/$d test
           done
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.22"
+          go-version: "1.27"
       - name: Post-deploy smoke script against a local relay
         run: |
           (cd go-relay && go build -o /tmp/go-relay .)
@@ -359,7 +362,7 @@ jobs:
     env:
       CXX: ${{ matrix.compiler }}  # warnings are errors in both kits by default
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: cpp-puzzle-lab (Release)
         run: |
           cmake -S cpp-puzzle-lab -B build/puzzle -DCMAKE_BUILD_TYPE=Release
@@ -385,3 +388,33 @@ jobs:
           cmake -S cpp-debug-arena -B build/arena-tsan -DARENA_SANITIZER=thread
           cmake --build build/arena-tsan -j
           ctest --test-dir build/arena-tsan --output-on-failure
+
+  anchor:
+    name: Anchor program on a local validator — solana-watch-registry
+    runs-on: ubuntu-latest
+    env:
+      AGAVE_VERSION: v4.1.0
+      ANCHOR_VERSION: 1.2.2
+    defaults:
+      run:
+        working-directory: solana-watch-registry
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: solana-watch-registry/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: solana-watch-registry
+      - name: Install Agave and the Anchor CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL "https://github.com/anza-xyz/agave/releases/download/$AGAVE_VERSION/solana-release-x86_64-unknown-linux-gnu.tar.bz2" | tar xj
+          curl -fsSL -o solana-release/bin/anchor "https://github.com/solana-foundation/anchor/releases/download/v$ANCHOR_VERSION/anchor-$ANCHOR_VERSION-x86_64-unknown-linux-gnu"
+          chmod +x solana-release/bin/anchor
+          echo "$PWD/solana-release/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: ./scripts/test-local.sh

@@ -7,9 +7,21 @@ Small, self-contained tools — Python, Go, Java, Rust and TypeScript services, 
 ## Highlights
 
 - **C++20 algorithms and debugging** — [`cpp-puzzle-lab/`](cpp-puzzle-lab): a contest library, seven solved problems and a local judge. [`cpp-debug-arena/`](cpp-debug-arena): five seeded bugs, each caught by a sanitizer and fixed. CI builds both with GCC and Clang, warnings as errors, under ASan, UBSan and TSan.
-- **Anchor 0.32.1 program on Solana devnet** — [`solana-watch-registry/`](solana-watch-registry) stores a watch list; `anchor test` → **4 passing** on 2026-11-12 (init/add, second-signer rejection, duplicate-PDA rejection, pause/unpause). Deployed to devnet: [`Cy8SDx…557a3`](https://explorer.solana.com/address/Cy8SDxDGjFoxsiYvePXq67pdfiLgfJurcqUaTPD557a3?cluster=devnet).
+- **Solana program in Anchor** — [`solana-watch-registry/`](solana-watch-registry) stores a watch list. Four tests run in CI against a local validator: init and add, second-signer rejection, duplicate-PDA rejection, pause and remove. An earlier build of the same interface is on devnet: [`Cy8SDx…557a3`](https://explorer.solana.com/address/Cy8SDxDGjFoxsiYvePXq67pdfiLgfJurcqUaTPD557a3?cluster=devnet).
 - **Read-only Python watcher** — `solana-wallet-alerts/alert.py --registry` reads that list with `getProgramAccounts` + memcmp; never opens a keypair. Covered by the offline tests below.
-- **Vite + TypeScript Phantom wallet page** — [`solana-watch-registry/app/`](solana-watch-registry/app) simulates every instruction before the sign button enables. `tsc --noEmit` clean, `vitest` → 5 passed, Playwright → 1 passed, with the wallet provider and RPC mocked.
+- **Vite + TypeScript Phantom wallet page** — [`solana-watch-registry/app/`](solana-watch-registry/app) simulates every instruction before the sign button enables. `vitest` → 7 passed, Playwright → 1 passed, with the wallet provider and RPC mocked.
+
+## Where to look first
+
+| If you are reviewing for | Start with |
+|---|---|
+| Algorithms, data structures, complexity | [`cpp-puzzle-lab/include/puzzle/puzzle.hpp`](cpp-puzzle-lab/include/puzzle/puzzle.hpp), [`cpp-puzzle-lab/problems/`](cpp-puzzle-lab/problems) and the brute-force cross-checks in [`tests/test_lib.cpp`](cpp-puzzle-lab/tests/test_lib.cpp) |
+| Debugging unfamiliar code | [`cpp-debug-arena/`](cpp-debug-arena): each bug, how it was diagnosed and how it was fixed |
+| Backend and concurrency | [`go-relay/relay/relay.go`](go-relay/relay/relay.go) (idempotency under concurrent duplicates, HMAC, retries), [`java-relay/`](java-relay), [`relay-events-pg/`](relay-events-pg) |
+| Blockchain | [`solana-watch-registry/`](solana-watch-registry) (Anchor), [`evm-watch-registry/`](evm-watch-registry) (Solidity), [`solana-wallet-alerts-rs/`](solana-wallet-alerts-rs) (Rust) |
+| LLM agents and evals | [`llm-agent-guarded/`](llm-agent-guarded) (tool loop, eval gate, approval), [`kit-mcp-server/`](kit-mcp-server) |
+| Front end | [`relay-console/`](relay-console) (Next.js, React), [`solana-watch-registry/app/`](solana-watch-registry/app) (Vite, wallet) |
+| Infrastructure and CI | [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`cloud-deploy/`](cloud-deploy) (Terraform), [`go-relay/deploy/`](go-relay/deploy) (Helm) |
 
 ## Kits
 
@@ -22,8 +34,8 @@ Small, self-contained tools — Python, Go, Java, Rust and TypeScript services, 
 | [`solana-wallet-alerts/`](solana-wallet-alerts) | Watches public Solana addresses over RPC and sends Telegram alerts for new signatures. Base58 pubkey validation, `MIN_SOL` and mint-allowlist filters, 7-day seen-signature store, `KILL` file. | httpx, python-telegram-bot |
 | [`solana-paper-watcher/`](solana-paper-watcher) | Alert agent with RPC fallback, optional paper quote from Jupiter's public quote API, coordinated-activity flag across watched wallets, structured JSON log. Refuses to start with `LIVE=1`. | httpx, asyncio |
 | [`solana-paper-dashboard/`](solana-paper-dashboard) | Local web dashboard (`127.0.0.1:8765`) that records paper positions for new signatures on watched addresses. | Python `http.server`, httpx |
-| [`solana-watch-registry/`](solana-watch-registry) | Anchor program that stores watch targets. `alert.py --registry` reads them. `app/` is a devnet page that simulates before sign. | Anchor 0.32, Vite, TypeScript |
-| [`java-relay/`](java-relay) | Spring Boot port of the webhook relay: size limit, JSON object check, JSON-lines log, health, Actuator, KILL file. | Java 21, Maven |
+| [`solana-watch-registry/`](solana-watch-registry) | Anchor program that stores watch targets. `alert.py --registry` reads them. `app/` is a devnet page that simulates before sign. | Anchor 1.2, Vite, TypeScript |
+| [`java-relay/`](java-relay) | Spring Boot port of the webhook relay: size limit, JSON object check, JSON-lines log, health, Actuator, KILL file. | Java 21, Spring Boot 4, Maven |
 | [`solana-wallet-alerts-rs/`](solana-wallet-alerts-rs) | Rust port of the watch alerter, including `--registry`. Read-only RPC client. No key. | Rust, tokio, reqwest |
 
 <!-- skills-index:start -->
@@ -33,11 +45,11 @@ Added in December 2026 as demonstrations of specific skills. Each folder's READM
 
 | Skill | Where | What it shows |
 |---|---|---|
-| CI/CD (GitHub Actions) | [`.github/workflows/`](.github/workflows) | `ci.yml` runs Python (unittest + pytest), Rust (`cargo test`), Java (`mvn test`), TypeScript (`tsc` + `vitest`) and a Docker build + smoke test of `java-relay`; `release.yml` pushes images to GHCR on a `v*` tag with the built-in `GITHUB_TOKEN`. Validated with `actionlint` 1.7.12. |
+| CI/CD (GitHub Actions) | [`.github/workflows/`](.github/workflows) | `ci.yml` runs Python (unittest + pytest), Rust (`cargo test`), Java (`mvn test`), TypeScript (`tsc`, `vitest`, Playwright), the Anchor program on a local validator and a Docker build + smoke test of `java-relay`; `audit.yml` checks every lockfile against advisory databases weekly; `release.yml` pushes images to GHCR on a `v*` tag with the built-in `GITHUB_TOKEN`. Validated with `actionlint` 1.7.12. |
 | Go | [`go-relay/`](go-relay) | Standard-library Go port of the webhook relay with HMAC-SHA256 signatures, Idempotency-Key replay that also holds for concurrent duplicates, forwarding with capped exponential backoff + jitter, Prometheus counters, distroless Dockerfile. `go test -race`: 15 test functions passing, 88.2% coverage. |
 | LLM evals, monitoring, FastAPI | [`llm-agent-guarded/`](llm-agent-guarded) | Schema-validated tool-calling loop with guards; 25-case labeled eval set with schema-valid rate, tool-choice accuracy, refusal and injection metrics and a CI regression gate; FastAPI service with `/healthz`, human-approval endpoint and Prometheus `/metrics`. 18 pytest tests pass for these parts; offline baseline scores 0.96 tool-choice, 0.88 task accuracy. |
 | MCP (Model Context Protocol) | [`kit-mcp-server/`](kit-mcp-server) | MCP server on the official Python SDK exposing five read-only kit tools (relay health, log tail, HMAC signing, address validation, guarded doc Q&A). 9 tests pass, including an end-to-end stdio session. |
-| React / Next.js | [`relay-console/`](relay-console) | Next.js 15 App Router + TypeScript dashboard over the relay log: server component, client filter/search table, two route handlers. 6 vitest/RTL tests pass, `tsc` clean, `next build` succeeds. |
+| React / Next.js | [`relay-console/`](relay-console) | Next.js 16 App Router + TypeScript dashboard over the relay log: server component, client filter/search table, two route handlers. 6 vitest/RTL tests pass, `tsc` clean, `next build` succeeds. |
 | Slack bot (Bolt, Block Kit) | [`llm-agent-guarded/slack_bot.py`](llm-agent-guarded/slack_bot.py) | Mention → guarded agent → held answer with Approve/Reject buttons, approver allow-list, Bolt signature verification. 7 tests with signed requests and a fake Slack API pass. Setup: [`SLACK_SETUP.md`](llm-agent-guarded/SLACK_SETUP.md). Not yet installed in a real workspace. |
 | Kubernetes, Helm | [`go-relay/deploy/`](go-relay/deploy) | Hardened Helm chart + plain manifests for go-relay; CI deploys it to a kind cluster and smoke-tests it through the Service. `helm lint` and `kubeconform -strict` pass locally (cluster run is CI-only). |
 | Google Cloud, AWS (IaC) | [`cloud-deploy/`](cloud-deploy) | Terraform for go-relay on Cloud Run (Artifact Registry, Secret Manager, dedicated runtime SA, Workload Identity Federation for keyless CI) and on AWS App Runner (immutable scanned ECR, Secrets Manager, scoped instance role, GitHub OIDC deploy role, CloudWatch 5xx alarm), plus a manual deploy workflow and a post-deploy smoke test. `terraform test` with mocked providers: 5/5 (GCP) and 6/6 (AWS) pass; smoke test passes against a local relay. Not deployed to a live account. |

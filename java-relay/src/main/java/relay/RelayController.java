@@ -1,5 +1,6 @@
 package relay;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -20,7 +21,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class RelayController {
     static final int MAX_BODY = 1_000_000;
-    private final ObjectMapper mapper = new ObjectMapper();
+    // {"a":1}{"b":2} is not one JSON object; Jackson accepts it unless told otherwise.
+    private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private final Path out;
     private final Path kill;
     private final String token;
@@ -44,25 +46,17 @@ public class RelayController {
     public ResponseEntity<Map<String, Object>> post(HttpServletRequest request) {
         if (Files.exists(kill)) return killed();
         if (!writeAllowed(request)) return error(401, "unauthorized");
-        long n;
-        String header = request.getHeader("Content-Length");
-        if (header == null || header.isBlank()) {
-            n = 0;
-        } else {
-            try {
-                n = Long.parseLong(header.trim());
-            } catch (NumberFormatException e) {
-                return error(400, "bad content-length");
-            }
-        }
-        if (n < 0 || n > MAX_BODY) return error(413, "body too large");
+        if (request.getContentLengthLong() > MAX_BODY) return error(413, "body too large");
         try {
-            byte[] raw = n == 0 ? "{}".getBytes(StandardCharsets.UTF_8) : request.getInputStream().readNBytes((int) n);
+            // Read the stream itself: a chunked request has a body but no Content-Length.
+            byte[] raw = request.getInputStream().readNBytes(MAX_BODY + 1);
+            if (raw.length > MAX_BODY) return error(413, "body too large");
             JsonNode node = mapper.readTree(raw.length == 0 ? "{}".getBytes(StandardCharsets.UTF_8) : raw);
             if (!(node instanceof ObjectNode obj)) return error(400, "json object required");
             JsonNode text = obj.get("text");
             String echo = text == null || text.isNull() ? "" : text.isValueNode() ? text.asText() : text.toString();
-            if (echo.length() > 200) echo = echo.substring(0, 200);
+            // Cut by code point so that a surrogate pair is never split.
+            if (echo.codePointCount(0, echo.length()) > 200) echo = echo.substring(0, echo.offsetByCodePoints(0, 200));
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("ok", true);
             row.put("echo", echo);

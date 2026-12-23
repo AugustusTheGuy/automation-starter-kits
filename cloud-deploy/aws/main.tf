@@ -1,5 +1,6 @@
-# App Runner deployment of go-relay from ECR, with a scoped instance role, Secrets Manager for
-# the HMAC key (value added out of band, never in state), a 5xx alarm and keyless CI deploys.
+# ECS Express Mode deployment of go-relay from ECR: Fargate behind an AWS-managed load balancer,
+# Secrets Manager for the HMAC key (value added out of band, never in state) and keyless CI deploys.
+# Express Mode replaced App Runner here: AWS closed App Runner to new customers on 2026-04-30.
 
 data "aws_caller_identity" "current" {}
 
@@ -32,31 +33,25 @@ resource "aws_secretsmanager_secret" "hmac" {
   recovery_window_in_days = 7
 }
 
-# App Runner pulls from ECR with this role.
-resource "aws_iam_role" "access" {
-  name = "${var.service_name}-apprunner-ecr"
+# ECS uses this role to pull the image, write logs and inject the one secret. The container itself
+# gets no task role, because go-relay calls no AWS API.
+resource "aws_iam_role" "execution" {
+  name = "${var.service_name}-ecs-execution"
   assume_role_policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Principal = { Service = "build.apprunner.amazonaws.com" }, Action = "sts:AssumeRole" }]
+    Statement = [{ Effect = "Allow", Principal = { Service = "ecs-tasks.amazonaws.com" }, Action = "sts:AssumeRole" }]
   })
 }
 
-resource "aws_iam_role_policy_attachment" "access_ecr" {
-  role       = aws_iam_role.access.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess"
+resource "aws_iam_role_policy_attachment" "execution" {
+  role       = aws_iam_role.execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
-# The running container may read exactly one secret.
-resource "aws_iam_role" "instance" {
-  name = "${var.service_name}-apprunner-instance"
-  assume_role_policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Principal = { Service = "tasks.apprunner.amazonaws.com" }, Action = "sts:AssumeRole" }]
-  })
-}
-
-locals {
-  instance_policy = {
+resource "aws_iam_role_policy" "execution_reads_hmac" {
+  name = "read-hmac"
+  role = aws_iam_role.execution.id
+  policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Sid      = "ReadRelayHmac"
@@ -64,82 +59,94 @@ locals {
       Action   = ["secretsmanager:GetSecretValue"]
       Resource = [aws_secretsmanager_secret.hmac.arn]
     }]
-  }
+  })
 }
 
-resource "aws_iam_role_policy" "instance_reads_hmac" {
-  name   = "read-hmac"
-  role   = aws_iam_role.instance.id
-  policy = jsonencode(local.instance_policy)
+# ECS manages the load balancer, certificate, security groups and scaling with this role.
+resource "aws_iam_role" "infrastructure" {
+  name = "${var.service_name}-ecs-infrastructure"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = { Service = "ecs.amazonaws.com" }, Action = "sts:AssumeRole" }]
+  })
 }
 
-resource "aws_apprunner_auto_scaling_configuration_version" "relay" {
-  auto_scaling_configuration_name = var.service_name
-  min_size                        = 1
-  max_size                        = var.max_instances
-  max_concurrency                 = 80
+resource "aws_iam_role_policy_attachment" "infrastructure" {
+  role       = aws_iam_role.infrastructure.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices"
 }
 
-resource "aws_apprunner_service" "relay" {
-  service_name                   = var.service_name
-  auto_scaling_configuration_arn = aws_apprunner_auto_scaling_configuration_version.relay.arn
+resource "aws_cloudwatch_log_group" "relay" {
+  name              = "/ecs/${var.service_name}"
+  retention_in_days = 30
+}
 
-  source_configuration {
-    auto_deployments_enabled = false
-    authentication_configuration {
-      access_role_arn = aws_iam_role.access.arn
+resource "aws_ecs_express_gateway_service" "relay" {
+  service_name            = var.service_name
+  execution_role_arn      = aws_iam_role.execution.arn
+  infrastructure_role_arn = aws_iam_role.infrastructure.arn
+  health_check_path       = "/health"
+  cpu                     = "256"
+  memory                  = "512"
+
+  primary_container {
+    image          = "${aws_ecr_repository.relay.repository_url}:${var.image_tag}"
+    container_port = 8080
+
+    aws_logs_configuration {
+      log_group         = aws_cloudwatch_log_group.relay.name
+      log_stream_prefix = "relay"
     }
-    image_repository {
-      image_repository_type = "ECR"
-      image_identifier      = "${aws_ecr_repository.relay.repository_url}:${var.image_tag}"
-      image_configuration {
-        port = "8080"
-        runtime_environment_variables = {
-          OUT_SHEET   = "/tmp/runs.jsonl"
-          KILL_FILE   = "/tmp/KILL"
-          FORWARD_URL = var.forward_url
-        }
-        runtime_environment_secrets = {
-          RELAY_HMAC_SECRET = aws_secretsmanager_secret.hmac.arn
-        }
-      }
+
+    environment {
+      name  = "OUT_SHEET"
+      value = "/tmp/runs.jsonl"
+    }
+    environment {
+      name  = "KILL_FILE"
+      value = "/tmp/KILL"
+    }
+    environment {
+      name  = "FORWARD_URL"
+      value = var.forward_url
+    }
+
+    secret {
+      name       = "RELAY_HMAC_SECRET"
+      value_from = aws_secretsmanager_secret.hmac.arn
     }
   }
 
-  instance_configuration {
-    cpu               = "256"
-    memory            = "512"
-    instance_role_arn = aws_iam_role.instance.arn
+  scaling_target {
+    min_task_count            = 1
+    max_task_count            = var.max_instances
+    auto_scaling_metric       = "AVERAGE_CPU"
+    auto_scaling_target_value = 60
   }
 
-  health_check_configuration {
-    protocol            = "HTTP"
-    path                = "/health"
-    interval            = 10
-    timeout             = 5
-    healthy_threshold   = 1
-    unhealthy_threshold = 3
-  }
-
-  depends_on = [aws_iam_role_policy_attachment.access_ecr, aws_iam_role_policy.instance_reads_hmac]
+  depends_on = [
+    aws_iam_role_policy_attachment.execution,
+    aws_iam_role_policy.execution_reads_hmac,
+    aws_iam_role_policy_attachment.infrastructure,
+  ]
 }
 
+# Express Mode creates the load balancer, so its name is known only after the first apply. Set
+# alb_arn_suffix then to add this alarm. The load balancer can be shared by other Express services.
 resource "aws_cloudwatch_metric_alarm" "relay_5xx" {
+  count               = var.alb_arn_suffix == "" ? 0 : 1
   alarm_name          = "${var.service_name}-5xx"
-  alarm_description   = "go-relay returned 5xx responses (502 = downstream forward failed after retries; 503 = KILL switch)."
-  namespace           = "AWS/AppRunner"
-  metric_name         = "5xxStatusResponses"
+  alarm_description   = "Targets returned 5xx (502 = downstream forward failed after retries; 503 = KILL switch)."
+  namespace           = "AWS/ApplicationELB"
+  metric_name         = "HTTPCode_Target_5XX_Count"
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 1
   threshold           = 5
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  dimensions = {
-    ServiceName = aws_apprunner_service.relay.service_name
-    ServiceID   = aws_apprunner_service.relay.service_id
-  }
-  alarm_actions = var.alarm_sns_topic_arn == "" ? [] : [var.alarm_sns_topic_arn]
+  dimensions          = { LoadBalancer = var.alb_arn_suffix }
+  alarm_actions       = var.alarm_sns_topic_arn == "" ? [] : [var.alarm_sns_topic_arn]
 }
 
 # ---- Keyless deploys from GitHub Actions (OIDC) ----
@@ -181,15 +188,22 @@ locals {
       {
         Sid      = "RollRelayService"
         Effect   = "Allow"
-        Action   = ["apprunner:UpdateService", "apprunner:StartDeployment", "apprunner:DescribeService"]
-        Resource = [aws_apprunner_service.relay.arn]
+        Action   = ["ecs:DescribeExpressGatewayService", "ecs:UpdateExpressGatewayService"]
+        Resource = [aws_ecs_express_gateway_service.relay.service_arn]
+      },
+      # AWS lists these as dependent actions of UpdateExpressGatewayService.
+      {
+        Sid      = "ExpressDependentActions"
+        Effect   = "Allow"
+        Action   = ["ecs:RegisterTaskDefinition", "ecs:CreateGateway", "ecs:AssociateGatewayWithCluster"]
+        Resource = ["*"]
       },
       {
-        Sid       = "PassOnlyAccessRole"
+        Sid       = "PassOnlyRelayRoles"
         Effect    = "Allow"
         Action    = ["iam:PassRole"]
-        Resource  = [aws_iam_role.access.arn, aws_iam_role.instance.arn]
-        Condition = { StringEquals = { "iam:PassedToService" = "apprunner.amazonaws.com" } }
+        Resource  = [aws_iam_role.execution.arn, aws_iam_role.infrastructure.arn]
+        Condition = { StringEquals = { "iam:PassedToService" = ["ecs-tasks.amazonaws.com", "ecs.amazonaws.com"] } }
       }
     ]
   }

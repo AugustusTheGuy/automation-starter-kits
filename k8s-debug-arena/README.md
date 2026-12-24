@@ -34,8 +34,10 @@ A pod that runs is not proof of a fix. You can stop a crash loop by deleting the
 
 `./arena.py selftest` proves it on a real cluster. For every exercise the grader must reject the untouched broken state, reject each wrong fix, and accept the solution. It checks the reason as well: a wrong fix has to fail for what is wrong with it.
 
-## Results (2026-12-23, k3s v1.37.4 with 4 nodes on a Mac)
+## Results (2026-12-23, on a Mac: k3s v1.37.4 with 2 nodes, and kind v1.35.0 with 1 node)
 
-`selftest`: 37 of 37 correct, twice in a row: 8 broken states and 21 wrong fixes rejected for the expected reason, 8 solutions accepted. A run takes about 90 seconds.
+`selftest`: 38 of 38 correct on both: 8 broken states and 22 wrong fixes rejected for the expected reason, 8 solutions accepted. A run takes two to five minutes, depending on the machine.
 
 The self-test earned its keep. It showed that a slow image download could pass for a broken pod, and that in exercise 01 a crashing pod counted as healthy for a moment because it had no readiness probe. Both are fixed.
+
+The first run on GitHub found a third problem, in exercise 04. The grader tested the lock-down by calling the API server, but on a one-node cluster that runs on the pod's own node, and network policies never block traffic to it. So the correct solution was rejected. The grader now calls a port on the cluster's DNS service that no solution should open. That also catches a wrong fix it used to miss: opening all of `kube-system`.

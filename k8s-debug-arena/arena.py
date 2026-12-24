@@ -97,7 +97,8 @@ def blocked_dns(c):
     need(any(reach("ledger") or time.sleep(1) for _ in range(6)), "report cannot reach ledger")
     vault = c.get("pod", "vault")["status"]["podIP"]
     need(not reach("vault") and not reach(f"{vault}:8080"), "report can now reach vault as well")
-    need(c.sh("report", "curl -sk -m 3 -o /dev/null https://kubernetes.default.svc").returncode != 0, "report can now reach other namespaces")
+    # Not the API server: on a one-node cluster it runs on the pod's own node, and a NetworkPolicy never blocks that.
+    need(c.sh("report", "curl -s -m 3 -o /dev/null http://kube-dns.kube-system.svc.cluster.local:9153/metrics").returncode != 0, "report can now reach other namespaces")
 
 
 def missing_permission(c):

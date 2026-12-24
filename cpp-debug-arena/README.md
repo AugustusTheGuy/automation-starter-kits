@@ -45,6 +45,10 @@ The "buggy caught" tests use [`tests/expect_bug.cmake`](tests/expect_bug.cmake):
 
 Warnings are errors, except the one that case 04 exists to show. `-DARENA_WERROR=OFF` turns that off for compilers with newer warnings.
 
+## A complete agent task
+
+[`tasks/ledger-crash/`](tasks/ledger-crash) packages a harder, two-defect bug as a task for a coding agent: Docker environment, instructions, grader, reference solution, and proof that the grader rejects four partial fixes.
+
 ## Results (Linux, 2026-12-23, CMake 3.28)
 
 The same with GCC 13.3 and Clang 18.1:

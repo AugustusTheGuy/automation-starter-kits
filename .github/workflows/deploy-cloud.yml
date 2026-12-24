@@ -1,6 +1,6 @@
 name: deploy-cloud
 
-# Manual deploy of go-relay to Google Cloud Run and/or AWS App Runner.
+# Manual deploy of go-relay to Google Cloud Run and/or AWS ECS Express Mode.
 # Keyless: GitHub OIDC -> Workload Identity Federation (GCP) / sts:AssumeRoleWithWebIdentity (AWS).
 # Nothing runs until the infrastructure in cloud-deploy/ is applied and the repo variables below are set.
 
@@ -74,12 +74,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Require configuration
         run: |
-          for v in AWS_DEPLOY_ROLE_ARN AWS_APPRUNNER_SERVICE_ARN; do
+          for v in AWS_DEPLOY_ROLE_ARN AWS_ECS_SERVICE_ARN; do
             [ -n "${!v}" ] || { echo "::error::repo variable $v is not set"; exit 1; }
           done
         env:
           AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          AWS_APPRUNNER_SERVICE_ARN: ${{ vars.AWS_APPRUNNER_SERVICE_ARN }}
+          AWS_ECS_SERVICE_ARN: ${{ vars.AWS_ECS_SERVICE_ARN }}
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -93,24 +93,26 @@ jobs:
           docker build -t "$IMAGE" go-relay
           docker push "$IMAGE"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-      - name: Point App Runner at the new image and wait
+      - name: Point the ECS Express service at the new image and wait
         id: deploy
         env:
-          ARN: ${{ vars.AWS_APPRUNNER_SERVICE_ARN }}
+          ARN: ${{ vars.AWS_ECS_SERVICE_ARN }}
           IMAGE: ${{ steps.img.outputs.image }}
         run: |
-          # Keep env vars, secrets and roles exactly as Terraform set them; swap only the image.
-          cfg=$(aws apprunner describe-service --service-arn "$ARN" --query 'Service.SourceConfiguration' --output json \
-            | jq --arg img "$IMAGE" '.ImageRepository.ImageIdentifier = $img')
-          aws apprunner update-service --service-arn "$ARN" --source-configuration "$cfg" >/dev/null
-          for _ in $(seq 1 60); do
-            status=$(aws apprunner describe-service --service-arn "$ARN" --query 'Service.Status' --output text)
-            [ "$status" = RUNNING ] && break
-            [ "$status" = OPERATION_IN_PROGRESS ] || { echo "::error::service status $status"; exit 1; }
+          # Send back the current container with only the image swapped, so port, logs, env vars and secrets stay as Terraform set them.
+          service() { aws ecs describe-express-gateway-service --service-arn "$ARN" --query service --output json; }
+          container=$(service | jq -c --arg img "$IMAGE" '.activeConfigurations[0].primaryContainer | .image = $img')
+          revision=$(aws ecs update-express-gateway-service --service-arn "$ARN" --primary-container "$container" \
+            --query service.targetConfiguration.serviceRevisionArn --output text)
+          # Done when the new revision is the only active one.
+          for _ in $(seq 1 90); do
+            active=$(service | jq -r '[.activeConfigurations[].serviceRevisionArn] | join(" ")')
+            [ "$active" = "$revision" ] && break
             sleep 10
           done
-          [ "$status" = RUNNING ] || { echo "::error::timed out waiting for RUNNING"; exit 1; }
-          echo "url=https://$(aws apprunner describe-service --service-arn "$ARN" --query 'Service.ServiceUrl' --output text)" >> "$GITHUB_OUTPUT"
+          [ "$active" = "$revision" ] || { echo "::error::timed out; active revisions: $active"; exit 1; }
+          url=$(service | jq -r '[.activeConfigurations[0].ingressPaths[] | select(.accessType == "PUBLIC") | .endpoint][0] | ltrimstr("https://")')
+          echo "url=https://$url" >> "$GITHUB_OUTPUT"
       - name: Smoke test
         env:
           RELAY_HMAC_SECRET: ${{ secrets.RELAY_HMAC_SECRET }}

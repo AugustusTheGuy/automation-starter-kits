@@ -1,0 +1,23 @@
+{
+  "rows": 10000000,
+  "batch": 100000,
+  "runs": 5,
+  "server_version": "17.12 (Debian 17.12-1.pgdg13+1)",
+  "plain_build": {
+    "build_seconds": 48.9,
+    "slowest_insert_ms": 22850.6,
+    "median_insert_ms": 0.469,
+    "inserts_during_build": 3537
+  },
+  "online_build": {
+    "build_seconds": 20.7,
+    "slowest_insert_ms": 55.8,
+    "median_insert_ms": 0.508,
+    "inserts_during_build": 27148
+  },
+  "batch_insert": {
+    "rows_per_s_without_indexes": 98630,
+    "rows_per_s_with_indexes": 43796,
+    "slowdown": 2.25
+  }
+}

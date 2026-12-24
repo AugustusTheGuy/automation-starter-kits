@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Post-deploy smoke test for go-relay on Cloud Run, App Runner or localhost.
+# Post-deploy smoke test for go-relay on Cloud Run, ECS Express Mode or localhost.
 # Usage: RELAY_HMAC_SECRET=... scripts/smoke.sh https://<service-url>
 # Checks: /health 200, unsigned POST 401, signed POST 200, same Idempotency-Key replays.
 set -euo pipefail

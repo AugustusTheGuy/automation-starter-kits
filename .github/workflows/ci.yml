@@ -374,7 +374,7 @@ jobs:
         run: docker compose logs
 
   cloud-iac:
-    name: Cloud IaC (Terraform validate + mocked tests) — Cloud Run, App Runner and EKS
+    name: Cloud IaC (Terraform validate + mocked tests) — Cloud Run, ECS Express Mode and EKS
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -406,6 +406,17 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           RELAY_HMAC_SECRET=ci-secret cloud-deploy/scripts/smoke.sh http://localhost:18089
           if RELAY_HMAC_SECRET=wrong cloud-deploy/scripts/smoke.sh http://localhost:18089; then echo "smoke passed with a wrong secret"; exit 1; fi
+
+  agent-task:
+    name: Agent task (grader rejects wrong fixes, accepts the solution) — ledger-crash
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cpp-debug-arena/tasks/ledger-crash
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t ledger-crash .
+      - run: docker run --rm --network none -v "$PWD":/task:ro ledger-crash bash /task/tests/check_task.sh
 
   cpp:
     name: C++20 (cpp-puzzle-lab + cpp-debug-arena) — ${{ matrix.compiler }}

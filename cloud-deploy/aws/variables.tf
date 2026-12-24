@@ -48,3 +48,9 @@ variable "alarm_sns_topic_arn" {
   type        = string
   default     = ""
 }
+
+variable "alb_arn_suffix" {
+  description = "Load balancer ARN suffix (app/<name>/<id>) that Express Mode created. Empty until the first apply; set it to add the 5xx alarm."
+  type        = string
+  default     = ""
+}

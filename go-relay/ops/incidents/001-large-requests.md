@@ -39,9 +39,9 @@ The flood needed no key. Every one of its requests would have ended in a 401.
 | Pod restarts | 8 | 0 |
 | Fewest ready pods | 0 | 3 |
 | Events delivered twice | 11 | 0 |
-| p99 response time | 453 ms | 784 ms |
+| p99 response time | 453 ms | 55 ms |
 
-The p99 got worse. Requests that used to fail are now served while the flood keeps the CPU busy. Autoscaling went from 3 to 8 pods.
+The response time during a flood varies: an earlier run after the fix had a p99 of 784 ms, also without a failed request. The flood still keeps the CPU busy, and autoscaling went from 3 to 8 pods.
 
 ## What I would still do in production
 

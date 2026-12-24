@@ -1,0 +1,18 @@
+# Four nodes: the "server" runs the database, monitoring and test traffic; three "agents" run the relay.
+# Keeping them apart means a drill that kills a relay node does not also kill what measures it.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata: { name: relay-lab }
+servers: 1
+agents: 3
+image: rancher/k3s:v1.37.4-k3s1
+options:
+  k3d: { disableLoadbalancer: true }
+  k3s:
+    extraArgs:
+      - { arg: --disable=traefik, nodeFilters: ["server:*"] }
+      # Notice a dead node after 20 s instead of 40 s.
+      - { arg: --kube-controller-manager-arg=node-monitor-grace-period=20s, nodeFilters: ["server:*"] }
+    nodeLabels:
+      - { label: role=ops, nodeFilters: ["server:*"] }
+      - { label: role=app, nodeFilters: ["agent:*"] }

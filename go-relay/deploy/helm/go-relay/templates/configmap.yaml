@@ -1,12 +1,10 @@
+{{- $defaults := dict "PORT" "8080" "OUT_SHEET" "-" "KILL_FILE" "/data/KILL" }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ include "go-relay.fullname" . }}
   labels: {{- include "go-relay.labels" . | nindent 4 }}
 data:
-  PORT: "8080"
-  OUT_SHEET: /data/runs.jsonl
-  KILL_FILE: /data/KILL
-  {{- range $k, $v := .Values.env }}
+  {{- range $k, $v := merge (deepCopy .Values.env) $defaults }}
   {{ $k }}: {{ $v | quote }}
   {{- end }}

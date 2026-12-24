@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -211,8 +213,8 @@ func TestIdempotencyConcurrentDuplicates(t *testing.T) {
 	if hits.Load() != 1 || replays != dup-1 || len(rows(t, cfg.OutPath)) != 1 {
 		t.Fatalf("hits %d replays %d rows %d", hits.Load(), replays, len(rows(t, cfg.OutPath)))
 	}
-	if len(s.inFlight) != 0 {
-		t.Fatalf("%d keys still reserved", len(s.inFlight))
+	if n := len(s.cfg.Store.(*MemoryStore).inFlight); n != 0 {
+		t.Fatalf("%d keys still reserved", n)
 	}
 }
 
@@ -241,8 +243,8 @@ func TestIdempotencyFailureCanBeRetried(t *testing.T) {
 
 func TestIdempotencyWaitEndsWithTheRequest(t *testing.T) {
 	s, _ := newTest(t, nil)
-	if _, replay, err := s.claim(context.Background(), "k"); replay || err != nil {
-		t.Fatal(replay, err)
+	if _, c, err := s.cfg.Store.Claim(context.Background(), "k"); c == nil || err != nil {
+		t.Fatal(c, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -258,7 +260,8 @@ func TestIdempotencyWaitEndsWithTheRequest(t *testing.T) {
 func TestIdempotencyTTLAndEviction(t *testing.T) {
 	s, cfg := newTest(t, func(c *Config) { c.IdemTTL = time.Minute; c.IdemMax = 2 })
 	now := time.Unix(1_800_000_000, 0)
-	s.now = func() time.Time { return now }
+	m := s.cfg.Store.(*MemoryStore)
+	m.now = func() time.Time { return now }
 	do(s, "POST", "{}", map[string]string{"Idempotency-Key": "k"})
 	now = now.Add(2 * time.Minute)
 	if w := do(s, "POST", "{}", map[string]string{"Idempotency-Key": "k"}); w.Header().Get("Idempotent-Replay") != "" {
@@ -268,8 +271,8 @@ func TestIdempotencyTTLAndEviction(t *testing.T) {
 		now = now.Add(time.Second)
 		do(s, "POST", "{}", map[string]string{"Idempotency-Key": k})
 	}
-	if len(s.idem) > 2 {
-		t.Fatalf("map grew to %d", len(s.idem))
+	if len(m.done) > 2 {
+		t.Fatalf("map grew to %d", len(m.done))
 	}
 	if n := len(rows(t, cfg.OutPath)); n != 5 {
 		t.Fatalf("rows %d", n)
@@ -358,5 +361,127 @@ func TestMetrics(t *testing.T) {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("metrics missing %q:\n%s", want, w.Body)
 		}
+	}
+}
+
+func get(h http.Handler, path string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+	return w
+}
+
+func TestProbes(t *testing.T) {
+	s, cfg := newTest(t, nil)
+	if get(s, "/livez").Code != 200 || get(s, "/readyz").Code != 200 {
+		t.Fatal("a healthy relay must be live and ready")
+	}
+	if err := os.WriteFile(cfg.KillPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Restarting the container would not lift the kill switch, so it must stay live.
+	if get(s, "/livez").Code != 200 || get(s, "/readyz").Code != 503 {
+		t.Fatal("killed relay: want live but not ready")
+	}
+	os.Remove(cfg.KillPath)
+	s.Drain()
+	if get(s, "/livez").Code != 200 || get(s, "/readyz").Code != 503 {
+		t.Fatal("draining relay: want live but not ready")
+	}
+	if w := do(s, "POST", "{}", nil); w.Code != 200 {
+		t.Fatalf("draining relay must finish late requests, got %d", w.Code)
+	}
+}
+
+type downStore struct{}
+
+func (downStore) Claim(context.Context, string) ([]byte, Claim, error) {
+	return nil, nil, errors.New("connection refused")
+}
+
+func TestStoreDownFailsClosedButOnlyForKeyedRequests(t *testing.T) {
+	s, cfg := newTest(t, func(c *Config) { c.Store = downStore{} })
+	w := do(s, "POST", "{}", map[string]string{"Idempotency-Key": "k"})
+	if w.Code != 503 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("keyed request: code %d, headers %v", w.Code, w.Header())
+	}
+	if n := len(rows(t, cfg.OutPath)); n != 0 {
+		t.Fatalf("processed %d requests without the store", n)
+	}
+	if w := do(s, "POST", "{}", nil); w.Code != 200 {
+		t.Fatalf("request without a key: %d", w.Code)
+	}
+	if get(s, "/readyz").Code != 200 {
+		t.Fatal("a shared database outage must not make every replica unready")
+	}
+	if m := get(s, "/metrics").Body.String(); !strings.Contains(m, "relay_store_errors_total 1") {
+		t.Fatal(m)
+	}
+}
+
+func TestLatencyHistogram(t *testing.T) {
+	var h histogram
+	h.observe(200, 3*time.Millisecond)
+	h.observe(200, 100*time.Millisecond) // on a bucket edge: le means "less than or equal"
+	h.observe(200, time.Minute)
+	h.observe(503, time.Millisecond)
+	var b strings.Builder
+	h.write(&b)
+	for _, want := range []string{
+		`_bucket{code="200",le="0.005"} 1`, `_bucket{code="200",le="0.05"} 1`, `_bucket{code="200",le="0.1"} 2`,
+		`_bucket{code="200",le="10"} 2`, `_bucket{code="200",le="+Inf"} 3`, `_count{code="200"} 3`, `_count{code="503"} 1`,
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, b.String())
+		}
+	}
+}
+
+// slowBody hands out its first byte, then waits, like a sender that never finishes.
+type slowBody struct{ started, finish chan struct{} }
+
+func (b *slowBody) Read(p []byte) (int, error) {
+	select {
+	case <-b.started:
+		<-b.finish
+		return 0, io.EOF
+	default:
+		close(b.started)
+		p[0] = '{'
+		return 1, nil
+	}
+}
+
+func TestLargeBodiesCannotUseAllTheMemory(t *testing.T) {
+	s, _ := newTest(t, func(c *Config) { c.MaxInFlight = 4_000_000 })
+	finish := make(chan struct{})
+	post := func(n int64, body io.Reader) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/", body)
+		r.ContentLength = n
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+	var wg sync.WaitGroup
+	for range 3 { // three quarters of the budget
+		b := &slowBody{make(chan struct{}), finish}
+		wg.Go(func() { post(MaxBody, b) })
+		<-b.started
+	}
+	if w := post(MaxBody, strings.NewReader("{}")); w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("fourth large body: %d", w.Code)
+	}
+	if w := post(-1, strings.NewReader("{}")); w.Code != 429 {
+		t.Fatalf("body of unknown size: %d", w.Code)
+	}
+	if w := post(2, strings.NewReader("{}")); w.Code != 200 {
+		t.Fatalf("a normal event must still get in: %d", w.Code)
+	}
+	close(finish)
+	wg.Wait()
+	if s.bodies.used != 0 {
+		t.Fatalf("%d bytes never given back", s.bodies.used)
+	}
+	if w := post(MaxBody, strings.NewReader("{}")); w.Code != 200 {
+		t.Fatalf("after the slow senders left: %d", w.Code)
 	}
 }

@@ -1,3 +1,5 @@
+# One replica keeps Idempotency-Keys in memory. More than one needs a database, so that every
+# replica sees the same keys; the chart refuses to install otherwise.
 replicaCount: 1
 
 image:
@@ -12,13 +14,61 @@ service:
 # Optional. Name of an existing Secret with keys RELAY_HMAC_SECRET and/or RELAY_TOKEN.
 existingSecret: ""
 
+database:
+  # Name of an existing Secret whose DATABASE_URL points at PostgreSQL.
+  existingSecret: ""
+  # Or the URL without a password. Set PGUSER and PGPASSWORD through extraEnv.
+  url: ""
+  # Create or update the table before each install and upgrade.
+  migrate: true
+
 env:
   FORWARD_URL: ""
   FORWARD_MAX_ATTEMPTS: "4"
 
+autoscaling:
+  enabled: false
+  minReplicas: 3
+  maxReplicas: 8
+  targetCPUUtilizationPercentage: 60
+
+# Pods that voluntary disruptions, such as a node drain, may take down at once.
+podDisruptionBudget:
+  maxUnavailable: 1
+
+# Seconds a pod may stay on a node that stopped responding. Kubernetes defaults to 300.
+nodeFailureTolerationSeconds: 30
+
+# How long a pod keeps serving after SIGTERM, while load balancers stop sending to it.
+drainDelay: 5s
+
+networkPolicy:
+  enabled: false
+  # Namespaces that may call the relay and scrape /metrics.
+  allowFromNamespaces: []
+  # Address ranges that may call it, such as the subnets of a load balancer.
+  allowFromCIDRs: []
+  # Egress besides DNS, as a list of NetworkPolicy egress rules.
+  egress: []
+
 resources:
   requests: { cpu: 25m, memory: 16Mi }
   limits: { cpu: 250m, memory: 64Mi }
+
+# Soft limit for the Go runtime. Keep it about a quarter below resources.limits.memory, so the
+# garbage collector works harder before the kernel kills the pod.
+goMemLimit: 48MiB
+
+nodeSelector: {}
+
+serviceAccount:
+  create: true
+  name: "" # defaults to the release's full name
+
+# Added to the relay and to the migration job, for example to mount a secret from a cloud provider.
+extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []
 
 podAnnotations:
   prometheus.io/scrape: "true"

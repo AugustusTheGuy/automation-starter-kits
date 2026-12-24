@@ -1,0 +1,102 @@
+# promtool test rules rules_test.yml
+rule_files: [rules.yml]
+evaluation_interval: 15s
+tests:
+  - name: 2% errors page someone; the slow alert has not had time yet
+    interval: 15s
+    input_series:
+      - { series: 'relay_request_duration_seconds_count{code="200"}', values: "0+1470x40" }
+      - { series: 'relay_request_duration_seconds_count{code="503"}', values: "0+30x40" }
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RelayErrorBudgetFastBurn
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "Senders are getting errors: 2% over 5 minutes", runbook: runbooks/error-budget-burn.md }
+
+  - name: 1% errors do not page, but do open a ticket
+    interval: 15s
+    input_series:
+      - { series: 'relay_request_duration_seconds_count{code="200"}', values: "0+1485x80" }
+      - { series: 'relay_request_duration_seconds_count{code="502"}', values: "0+15x80" }
+    alert_rule_test:
+      - { eval_time: 15m, alertname: RelayErrorBudgetFastBurn, exp_alerts: [] }
+      - eval_time: 15m
+        alertname: RelayErrorBudgetSlowBurn
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations: { summary: "A small, steady error rate will use up the month's budget", runbook: runbooks/error-budget-burn.md }
+
+  - name: a short spike an hour ago does not page now
+    interval: 15s
+    input_series:
+      - { series: 'relay_request_duration_seconds_count{code="200"}', values: "0+1500x240" }
+      - { series: 'relay_request_duration_seconds_count{code="503"}', values: "0+300x4 1200+0x236" }
+    alert_rule_test:
+      - { eval_time: 50m, alertname: RelayErrorBudgetFastBurn, exp_alerts: [] }
+
+  - name: refused requests (4xx) are the sender's mistake and never page
+    interval: 15s
+    input_series:
+      - { series: 'relay_request_duration_seconds_count{code="200"}', values: "0+100x40" }
+      - { series: 'relay_request_duration_seconds_count{code="401"}', values: "0+900x40" }
+    alert_rule_test:
+      - { eval_time: 8m, alertname: RelayErrorBudgetFastBurn, exp_alerts: [] }
+
+  - name: no traffic is not an outage
+    interval: 15s
+    input_series:
+      - { series: 'relay_request_duration_seconds_count{code="200"}', values: "500x40" }
+      - { series: 'up{job="relay"}', values: "1x40" }
+    alert_rule_test:
+      - { eval_time: 8m, alertname: RelayErrorBudgetFastBurn, exp_alerts: [] }
+      - { eval_time: 8m, alertname: RelayDown, exp_alerts: [] }
+
+  - name: 20% slow requests page
+    interval: 15s
+    input_series:
+      - { series: 'relay_request_duration_seconds_bucket{code="200",le="0.1"}', values: "0+80x40" }
+      - { series: 'relay_request_duration_seconds_count{code="200"}', values: "0+100x40" }
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: RelaySlow
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "20% of requests take over 100 ms", runbook: runbooks/slow-requests.md }
+
+  - name: every pod gone, and below minimum
+    interval: 15s
+    input_series:
+      - { series: 'up{job="relay",pod="a"}', values: "1x4 0x20" }
+      - { series: 'kube_deployment_status_replicas_available{namespace="relay",deployment="demo-go-relay"}', values: "3x4 2x20" }
+      - { series: 'kube_horizontalpodautoscaler_spec_min_replicas{namespace="relay",horizontalpodautoscaler="demo-go-relay"}', values: "3x24" }
+    alert_rule_test:
+      - { eval_time: 1m, alertname: RelayDown, exp_alerts: [] }
+      - eval_time: 3m
+        alertname: RelayDown
+        exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "No relay pod answers", runbook: runbooks/relay-down.md } }]
+      - eval_time: 3m
+        alertname: RelayBelowMinimumReplicas
+        exp_alerts: [{ exp_labels: { severity: ticket, namespace: relay }, exp_annotations: { summary: "Only 2 relay pods are available", runbook: runbooks/relay-down.md } }]
+
+  - name: an old out-of-memory kill does not alert forever
+    interval: 15s
+    input_series:
+      - { series: 'kube_pod_container_status_restarts_total{namespace="relay",pod="a",container="go-relay"}', values: "0x4 1x60" }
+      - { series: 'kube_pod_container_status_last_terminated_reason{namespace="relay",pod="a",container="go-relay",reason="OOMKilled"}', values: "_x4 1x60" }
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: RelayOutOfMemory
+        exp_alerts: [{ exp_labels: { severity: page, namespace: relay, pod: a, container: go-relay }, exp_annotations: { summary: "a was killed for using too much memory", runbook: runbooks/out-of-memory.md } }]
+      - { eval_time: 12m, alertname: RelayOutOfMemory, exp_alerts: [] }
+
+  - name: refused large requests open a ticket
+    interval: 15s
+    input_series:
+      - { series: 'relay_shed_total{pod="a"}', values: "0+60x20" }
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: RelayRefusingLargeRequests
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations: { summary: "4 large requests a second are refused to protect memory", runbook: runbooks/out-of-memory.md }

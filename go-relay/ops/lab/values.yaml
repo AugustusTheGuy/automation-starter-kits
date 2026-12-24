@@ -1,0 +1,16 @@
+# Relay settings for the lab. The chart defaults stay at one replica with no database.
+image: { repository: go-relay, tag: lab, pullPolicy: Never }
+existingSecret: relay-auth
+database: { existingSecret: relay-db }
+env: { FORWARD_URL: "http://sink.ops/" }
+autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 8 }
+nodeSelector: { role: app }
+resources:
+  requests: { cpu: 50m, memory: 32Mi }
+  limits: { cpu: 500m, memory: 64Mi }
+networkPolicy:
+  enabled: true
+  allowFromNamespaces: [ops]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ops } } }]
+      ports: [{ port: 5432 }, { port: 8081 }]

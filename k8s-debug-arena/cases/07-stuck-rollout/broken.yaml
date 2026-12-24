@@ -1,0 +1,25 @@
+# expect: gateway does not become ready
+apiVersion: v1
+kind: ResourceQuota
+metadata: { name: team }
+spec: { hard: { requests.cpu: 300m } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: gateway }
+spec:
+  replicas: 3
+  progressDeadlineSeconds: 15
+  strategy: { rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } }
+  selector: { matchLabels: { app: gateway } }
+  template:
+    metadata: { labels: { app: gateway } }
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: gateway
+          image: registry.k8s.io/e2e-test-images/agnhost:2.59
+          args: [netexec, --http-port=8080]
+          env: [{ name: VERSION, value: "1" }]
+          resources: { requests: { cpu: 100m } }
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 1 }

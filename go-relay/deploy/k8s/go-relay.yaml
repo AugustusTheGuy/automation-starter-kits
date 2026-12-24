@@ -1,6 +1,18 @@
 # Plain manifests rendered from helm/go-relay (helm template demo helm/go-relay --namespace relay).
 # Apply with: kubectl create namespace relay && kubectl apply -n relay -f go-relay.yaml
 ---
+# Source: go-relay/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: demo-go-relay
+  labels:
+    app.kubernetes.io/name: go-relay
+    app.kubernetes.io/instance: demo
+    app.kubernetes.io/version: "0.2.0"
+automountServiceAccountToken: false
+
+---
 # Source: go-relay/templates/configmap.yaml
 apiVersion: v1
 kind: ConfigMap
@@ -9,13 +21,14 @@ metadata:
   labels:
     app.kubernetes.io/name: go-relay
     app.kubernetes.io/instance: demo
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.2.0"
 data:
-  PORT: "8080"
-  OUT_SHEET: /data/runs.jsonl
-  KILL_FILE: /data/KILL
   FORWARD_MAX_ATTEMPTS: "4"
   FORWARD_URL: ""
+  KILL_FILE: "/data/KILL"
+  OUT_SHEET: "-"
+  PORT: "8080"
+
 ---
 # Source: go-relay/templates/service.yaml
 apiVersion: v1
@@ -25,7 +38,7 @@ metadata:
   labels:
     app.kubernetes.io/name: go-relay
     app.kubernetes.io/instance: demo
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.2.0"
 spec:
   type: ClusterIP
   selector:
@@ -33,6 +46,7 @@ spec:
     app.kubernetes.io/instance: demo
   ports:
     - { name: http, port: 80, targetPort: http }
+
 ---
 # Source: go-relay/templates/deployment.yaml
 apiVersion: apps/v1
@@ -42,9 +56,13 @@ metadata:
   labels:
     app.kubernetes.io/name: go-relay
     app.kubernetes.io/instance: demo
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.2.0"
 spec:
   replicas: 1
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: 60
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
   selector:
     matchLabels:
       app.kubernetes.io/name: go-relay
@@ -55,16 +73,42 @@ spec:
         app.kubernetes.io/name: go-relay
         app.kubernetes.io/instance: demo
       annotations:
-        checksum/config: cd4a3adcc457bc1ef239ace034421cbaa52d1a7916b7838769afd1629fb3c872
+        checksum/config: 85b3a3274c39c2e28b724040d5f8867d65a79c0fce7687ed7aed67d89520fcb7
         prometheus.io/path: /metrics
         prometheus.io/port: "8080"
         prometheus.io/scrape: "true"
     spec:
+      serviceAccountName: demo-go-relay
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45 # drain delay (up to 20 s) + 20 s for open requests + slack
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
         seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: go-relay
+              app.kubernetes.io/instance: demo
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: go-relay
+              app.kubernetes.io/instance: demo
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
       containers:
         - name: go-relay
           image: "ghcr.io/augustustheguy/go-relay:latest"
@@ -73,11 +117,19 @@ spec:
             - { name: http, containerPort: 8080 }
           envFrom:
             - configMapRef: { name: demo-go-relay }
+          env:
+            - { name: DRAIN_DELAY, value: "5s" }
+            - { name: GOMEMLIMIT, value: "48MiB" }
+          startupProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 1
+            failureThreshold: 30
           readinessProbe:
-            httpGet: { path: /health, port: http }
-            periodSeconds: 5
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 2
+            failureThreshold: 2
           livenessProbe:
-            httpGet: { path: /health, port: http }
+            httpGet: { path: /livez, port: http }
             periodSeconds: 10
             failureThreshold: 3
           securityContext:
@@ -95,4 +147,4 @@ spec:
             - { name: data, mountPath: /data }
       volumes:
         - name: data
-          emptyDir: {}
+          emptyDir: { sizeLimit: 64Mi }

@@ -1,0 +1,12 @@
+{{- if or (gt (int .Values.replicaCount) 1) .Values.autoscaling.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "go-relay.fullname" . }}
+  labels: {{- include "go-relay.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable }}
+  unhealthyPodEvictionPolicy: AlwaysAllow # a broken pod must not block a node drain
+  selector:
+    matchLabels: {{- include "go-relay.selector" . | nindent 6 }}
+{{- end }}

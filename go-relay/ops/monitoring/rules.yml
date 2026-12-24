@@ -1,0 +1,70 @@
+# Objectives over 30 days (see ../SLO.md):
+#   availability  99.9% of POST requests are not answered with 5xx
+#   latency       99% of successful POST requests take 100 ms or less
+# Burn rate 1 uses up the error budget in exactly 30 days. 14.4 uses 2% of it in one hour.
+groups:
+  - name: relay-slo-recording
+    rules:
+      - { record: "relay:error_ratio:rate5m", expr: 'sum(rate(relay_request_duration_seconds_count{code=~"5.."}[5m])) / sum(rate(relay_request_duration_seconds_count[5m])) or 0 * sum(rate(relay_request_duration_seconds_count[5m]))' }
+      - { record: "relay:error_ratio:rate30m", expr: 'sum(rate(relay_request_duration_seconds_count{code=~"5.."}[30m])) / sum(rate(relay_request_duration_seconds_count[30m])) or 0 * sum(rate(relay_request_duration_seconds_count[30m]))' }
+      - { record: "relay:error_ratio:rate1h", expr: 'sum(rate(relay_request_duration_seconds_count{code=~"5.."}[1h])) / sum(rate(relay_request_duration_seconds_count[1h])) or 0 * sum(rate(relay_request_duration_seconds_count[1h]))' }
+      - { record: "relay:error_ratio:rate6h", expr: 'sum(rate(relay_request_duration_seconds_count{code=~"5.."}[6h])) / sum(rate(relay_request_duration_seconds_count[6h])) or 0 * sum(rate(relay_request_duration_seconds_count[6h]))' }
+      - { record: "relay:slow_ratio:rate5m", expr: '1 - sum(rate(relay_request_duration_seconds_bucket{code="200",le="0.1"}[5m])) / sum(rate(relay_request_duration_seconds_count{code="200"}[5m]))' }
+      - { record: "relay:slow_ratio:rate1h", expr: '1 - sum(rate(relay_request_duration_seconds_bucket{code="200",le="0.1"}[1h])) / sum(rate(relay_request_duration_seconds_count{code="200"}[1h]))' }
+
+  - name: relay-symptoms # what a sender notices; these wake someone up
+    rules:
+      - alert: RelayErrorBudgetFastBurn
+        expr: 'relay:error_ratio:rate5m > 14.4 * 0.001 and relay:error_ratio:rate1h > 14.4 * 0.001'
+        labels: { severity: page }
+        annotations: { summary: "Senders are getting errors: {{ $value | humanizePercentage }} over 5 minutes", runbook: runbooks/error-budget-burn.md }
+      - alert: RelayErrorBudgetSlowBurn
+        expr: 'relay:error_ratio:rate30m > 6 * 0.001 and relay:error_ratio:rate6h > 6 * 0.001'
+        for: 5m
+        labels: { severity: ticket }
+        annotations: { summary: "A small, steady error rate will use up the month's budget", runbook: runbooks/error-budget-burn.md }
+      - alert: RelaySlow
+        expr: 'relay:slow_ratio:rate5m > 14.4 * 0.01 and relay:slow_ratio:rate1h > 14.4 * 0.01'
+        labels: { severity: page }
+        annotations: { summary: "{{ $value | humanizePercentage }} of requests take over 100 ms", runbook: runbooks/slow-requests.md }
+      - alert: RelayDown
+        expr: 'absent(up{job="relay"} == 1)'
+        for: 30s
+        labels: { severity: page }
+        annotations: { summary: "No relay pod answers", runbook: runbooks/relay-down.md }
+
+  - name: relay-causes # where to look; mostly shown next to a symptom
+    rules:
+      - alert: RelayStoreUnavailable
+        expr: 'sum(rate(relay_store_errors_total[1m])) > 0'
+        for: 10s
+        labels: { severity: page }
+        annotations: { summary: "The relay cannot reach PostgreSQL, so events with a key are refused", runbook: runbooks/store-unavailable.md }
+      - alert: RelayBelowMinimumReplicas
+        expr: 'kube_deployment_status_replicas_available{namespace="relay"} < on(namespace) kube_horizontalpodautoscaler_spec_min_replicas{namespace="relay"}'
+        for: 30s
+        labels: { severity: ticket }
+        annotations: { summary: "Only {{ $value }} relay pods are available", runbook: runbooks/relay-down.md }
+      - alert: RelayRolloutStuck
+        expr: 'kube_deployment_status_condition{namespace="relay",condition="Progressing",status="false"} == 1'
+        labels: { severity: ticket }
+        annotations: { summary: "A release is not becoming ready; the old version is still serving", runbook: runbooks/rollout-stuck.md }
+      - alert: RelayOutOfMemory
+        expr: 'increase(kube_pod_container_status_restarts_total{namespace="relay"}[5m]) > 0 and on(namespace,pod,container) kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1'
+        labels: { severity: page }
+        annotations: { summary: "{{ $labels.pod }} was killed for using too much memory", runbook: runbooks/out-of-memory.md }
+      - alert: RelayRefusingLargeRequests
+        expr: 'sum(rate(relay_shed_total[1m])) > 1'
+        for: 10s
+        labels: { severity: ticket }
+        annotations: { summary: "{{ $value | humanize }} large requests a second are refused to protect memory", runbook: runbooks/out-of-memory.md }
+      - alert: RelayAtMaximumReplicas
+        expr: 'kube_horizontalpodautoscaler_status_current_replicas{namespace="relay"} >= on(namespace,horizontalpodautoscaler) kube_horizontalpodautoscaler_spec_max_replicas{namespace="relay"}'
+        for: 5m
+        labels: { severity: ticket }
+        annotations: { summary: "Autoscaling has no room left", runbook: runbooks/slow-requests.md }
+      - alert: NodeNotReady
+        expr: 'kube_node_status_condition{condition="Ready",status="true"} == 0'
+        for: 10s
+        labels: { severity: ticket }
+        annotations: { summary: "Node {{ $labels.node }} stopped responding", runbook: runbooks/node-lost.md }

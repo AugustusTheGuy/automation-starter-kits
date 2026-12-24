@@ -1,0 +1,39 @@
+# expect: still cannot list
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: watcher }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: watcher }
+rules:
+  - { apiGroups: ["apps"], resources: [configmaps], verbs: [get, list, watch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: watcher }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: watcher }
+subjects: [{ kind: ServiceAccount, name: watcher }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: watcher }
+spec:
+  selector: { matchLabels: { app: watcher } }
+  template:
+    metadata: { labels: { app: watcher } }
+    spec:
+      serviceAccountName: watcher
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: watcher
+          image: registry.k8s.io/e2e-test-images/agnhost:2.59
+          command: [sh, -c]
+          args:
+            - |
+              D=/var/run/secrets/kubernetes.io/serviceaccount
+              while true; do
+                curl -s --cacert $D/ca.crt -H "Authorization: Bearer $(cat $D/token)" -o /tmp/out -w "configmaps: HTTP %{http_code}\n" \
+                  https://kubernetes.default.svc/api/v1/namespaces/$(cat $D/namespace)/configmaps
+                sleep 2
+              done

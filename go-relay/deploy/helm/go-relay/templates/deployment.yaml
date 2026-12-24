@@ -1,10 +1,20 @@
+{{- $many := or (gt (int .Values.replicaCount) 1) .Values.autoscaling.enabled }}
+{{- if and $many (not (or .Values.database.existingSecret .Values.database.url)) }}
+{{- fail "more than one replica needs database.existingSecret or database.url: without a shared store, a retried event can be processed twice" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "go-relay.fullname" . }}
   labels: {{- include "go-relay.labels" . | nindent 4 }}
 spec:
+  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: 60
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
   selector:
     matchLabels: {{- include "go-relay.selector" . | nindent 6 }}
   template:
@@ -16,11 +26,34 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
+      serviceAccountName: {{ include "go-relay.serviceAccount" . }}
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45 # drain delay (up to 20 s) + 20 s for open requests + slack
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
         seccompProfile: { type: RuntimeDefault }
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "go-relay.selector" . | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "go-relay.selector" . | nindent 14 }}
+      tolerations:
+        {{- range list "not-ready" "unreachable" }}
+        - key: node.kubernetes.io/{{ . }}
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: {{ $.Values.nodeFailureTolerationSeconds }}
+        {{- end }}
       containers:
         - name: go-relay
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -32,11 +65,22 @@ spec:
             {{- if .Values.existingSecret }}
             - secretRef: { name: {{ .Values.existingSecret }} }
             {{- end }}
+          env:
+            - { name: DRAIN_DELAY, value: {{ .Values.drainDelay | quote }} }
+            - { name: GOMEMLIMIT, value: {{ .Values.goMemLimit | quote }} }
+            {{- with include "go-relay.databaseEnv" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 1
+            failureThreshold: 30
           readinessProbe:
-            httpGet: { path: /health, port: http }
-            periodSeconds: 5
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 2
+            failureThreshold: 2
           livenessProbe:
-            httpGet: { path: /health, port: http }
+            httpGet: { path: /livez, port: http }
             periodSeconds: 10
             failureThreshold: 3
           securityContext:
@@ -46,6 +90,12 @@ spec:
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - { name: data, mountPath: /data }
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: data
-          emptyDir: {}
+          emptyDir: { sizeLimit: 64Mi }
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

@@ -1,0 +1,34 @@
+# Namespaces, the relay's identity, and the event sink that drills send to.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: relay
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    # A new pod counts as ready only after the load balancer sends to it, so a release never
+    # removes the last old pod before the load balancer knows a new one.
+    elbv2.k8s.aws/pod-readiness-gate-inject: enabled
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: ops }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: demo-go-relay, namespace: relay }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: sink, namespace: ops }
+spec: { selector: { app: sink }, ports: [{ port: 80, targetPort: 8081 }] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: prometheus-discovery, namespace: relay }
+rules: [{ apiGroups: [""], resources: [pods], verbs: [get, list, watch] }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: prometheus-discovery, namespace: relay }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: prometheus-discovery }
+subjects: [{ kind: ServiceAccount, name: prometheus, namespace: ops }]

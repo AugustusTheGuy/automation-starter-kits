@@ -8,7 +8,6 @@ package relay
 
 import (
 	"bytes"
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -17,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -33,34 +33,29 @@ const SignatureHeader = "X-Relay-Signature"
 
 // Config holds the relay settings. Zero values disable the optional features.
 type Config struct {
-	OutPath    string        // JSON-lines log file
-	KillPath   string        // if this file exists, / and /health return 503
-	Token      string        // optional bearer token for POST
-	HMACSecret string        // optional HMAC-SHA256 secret for POST bodies
-	ForwardURL string        // optional downstream URL to forward accepted bodies to
-	Retry      RetryPolicy   // forwarding retry policy
-	IdemTTL    time.Duration // how long an Idempotency-Key is remembered (default 24h)
-	IdemMax    int           // max remembered keys (default 10000)
-	Client     *http.Client  // HTTP client for forwarding (default 10s timeout)
-}
-
-// stored is the response to a successful request, kept for replays.
-type stored struct {
-	body []byte
-	at   time.Time
+	OutPath     string        // JSON-lines log file, or "-" for stdout
+	KillPath    string        // if this file exists, / and /health return 503
+	Token       string        // optional bearer token for POST
+	HMACSecret  string        // optional HMAC-SHA256 secret for POST bodies
+	ForwardURL  string        // optional downstream URL to forward accepted bodies to
+	Retry       RetryPolicy   // forwarding retry policy
+	IdemTTL     time.Duration // how long an Idempotency-Key is remembered (default 24h)
+	IdemMax     int           // max remembered keys in the default in-memory store (default 10000)
+	Store       Store         // where Idempotency-Keys are kept (default: in memory, one process only)
+	MaxInFlight int64         // memory for bodies being processed, in bytes (default 12 MiB)
+	Client      *http.Client  // HTTP client for forwarding (default 10s timeout)
 }
 
 // Server is an http.Handler implementing the relay.
 type Server struct {
-	cfg   Config
-	logMu sync.Mutex // serializes log writes
-	mu    sync.Mutex // guards idem and inFlight
-	idem  map[string]stored
-	// inFlight holds a channel per Idempotency-Key being processed, closed when it finishes.
-	inFlight map[string]chan struct{}
-	now      func() time.Time
+	cfg          Config
+	logMu        sync.Mutex // serializes log writes
+	draining     atomic.Bool
+	lastStoreLog atomic.Int64
+	bodies       budget
+	latency      histogram
 
-	requests, accepted, rejected, replays, forwardFailures atomic.Int64
+	requests, accepted, rejected, replays, forwardFailures, storeErrors, shed atomic.Int64
 }
 
 // New builds a Server with defaults applied.
@@ -78,11 +73,42 @@ func New(cfg Config) *Server {
 		cfg.Retry = DefaultRetry()
 	}
 	cfg.Token = strings.TrimSpace(cfg.Token)
-	return &Server{cfg: cfg, idem: map[string]stored{}, inFlight: map[string]chan struct{}{}, now: time.Now}
+	if cfg.Store == nil {
+		cfg.Store = NewMemoryStore(cfg.IdemTTL, cfg.IdemMax)
+	}
+	if cfg.MaxInFlight <= 0 {
+		cfg.MaxInFlight = 12 << 20
+	}
+	return &Server{cfg: cfg, bodies: budget{max: cfg.MaxInFlight}}
 }
 
+// Drain makes /readyz fail so load balancers stop sending new requests before shutdown.
+// Requests that still arrive are served normally.
+func (s *Server) Drain() { s.draining.Store(true) }
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		rec := &recorder{ResponseWriter: w, code: 200}
+		start := time.Now()
+		defer func() { s.latency.observe(rec.code, time.Since(start)) }()
+		w = rec
+	}
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/livez":
+		// Only says the process can answer. It never checks the kill switch or the database:
+		// restarting the container would fix neither.
+		writeJSON(w, 200, map[string]any{"ok": true})
+	case r.Method == http.MethodGet && r.URL.Path == "/readyz":
+		// The database is left out on purpose. Every replica shares it, so checking it here
+		// would take all of them out of the load balancer at once.
+		switch {
+		case s.draining.Load():
+			writeJSON(w, 503, map[string]any{"ok": false, "error": "draining"})
+		case s.killed():
+			writeJSON(w, 503, map[string]any{"ok": false, "error": "killed"})
+		default:
+			writeJSON(w, 200, map[string]any{"ok": true})
+		}
 	case r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/health"):
 		if s.killed() {
 			writeJSON(w, 503, map[string]any{"ok": false, "error": "killed"})
@@ -128,7 +154,26 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, 413, "body too large")
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
+	size := r.ContentLength
+	if size < 0 { // chunked: the size is unknown, so assume the largest
+		size = MaxBody
+	}
+	if !s.bodies.take(size) {
+		s.shed.Add(1)
+		w.Header().Set("Retry-After", "1")
+		w.Header().Set("Connection", "close") // the body is never read
+		if size > smallBody {
+			s.fail(w, 429, "too many large requests at once")
+		} else {
+			s.fail(w, 503, "overloaded")
+		}
+		return
+	}
+	defer s.bodies.give(size)
+	var buf bytes.Buffer
+	buf.Grow(int(size) + bytes.MinRead) // one allocation; growing step by step needs up to three times as much
+	_, err := buf.ReadFrom(io.LimitReader(r.Body, MaxBody+1))
+	raw := buf.Bytes()
 	if err != nil {
 		s.fail(w, 400, "unreadable body")
 		return
@@ -155,23 +200,36 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 	}
 
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	var claim Claim
 	if key != "" {
 		if len(key) > 200 {
 			s.fail(w, 400, "idempotency key too long")
 			return
 		}
-		prev, replay, err := s.claim(r.Context(), key)
+		prev, c, err := s.cfg.Store.Claim(r.Context(), key)
 		if err != nil {
+			// Fail closed: accepting the request without the store could process it twice.
+			if r.Context().Err() == nil {
+				s.storeErrors.Add(1)
+				// The reason, once a second: an outage must not turn into a flood of logs.
+				if now := time.Now().Unix(); s.lastStoreLog.Swap(now) != now {
+					log.Printf("idempotency store unavailable: %v", err)
+				}
+				w.Header().Set("Retry-After", "2")
+				s.fail(w, 503, "idempotency store unavailable")
+				return
+			}
 			s.fail(w, 503, "request canceled")
 			return
 		}
-		if replay {
+		if c == nil {
 			s.replays.Add(1)
 			w.Header().Set("Idempotent-Replay", "true")
-			writeRaw(w, 200, prev.body)
+			writeRaw(w, 200, prev)
 			return
 		}
-		defer s.release(key)
+		claim = c
+		defer claim.Release()
 	}
 
 	row := map[string]any{"ok": true, "echo": echo(obj["text"])}
@@ -197,9 +255,14 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 	body, _ := json.Marshal(row)
 	if code == 200 {
 		s.accepted.Add(1)
-		if key != "" {
+		if claim != nil {
 			// Failures are not remembered, so a retry with the same key gets another attempt.
-			s.remember(key, stored{body: body, at: s.now()})
+			// If saving fails the work is already done, so the caller still gets its 200. A
+			// later retry with this key would then be processed again.
+			if err := claim.Complete(body); err != nil {
+				s.storeErrors.Add(1)
+				log.Printf("idempotency key not saved: %v", err)
+			}
 		}
 	}
 	writeRaw(w, code, body)
@@ -231,75 +294,6 @@ func (s *Server) forward(r *http.Request, raw []byte) error {
 	}
 }
 
-// claim returns the stored response for key, or reserves the key for the caller, who must
-// release it. If the key is already being processed, it waits for that request first, so
-// concurrent duplicates are logged and forwarded once.
-func (s *Server) claim(ctx context.Context, key string) (prev stored, replay bool, err error) {
-	for {
-		if prev, ok := s.lookup(key); ok {
-			return prev, true, nil
-		}
-		s.mu.Lock()
-		busy, ok := s.inFlight[key]
-		if !ok {
-			if _, done := s.idem[key]; done { // finished between lookup and here
-				s.mu.Unlock()
-				continue
-			}
-			s.inFlight[key] = make(chan struct{})
-			s.mu.Unlock()
-			return stored{}, false, nil
-		}
-		s.mu.Unlock()
-		select {
-		case <-busy:
-		case <-ctx.Done():
-			return stored{}, false, ctx.Err()
-		}
-	}
-}
-
-func (s *Server) release(key string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	close(s.inFlight[key])
-	delete(s.inFlight, key)
-}
-
-func (s *Server) lookup(key string) (stored, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v, ok := s.idem[key]
-	if ok && s.now().Sub(v.at) > s.cfg.IdemTTL {
-		delete(s.idem, key)
-		return stored{}, false
-	}
-	return v, ok
-}
-
-func (s *Server) remember(key string, v stored) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.idem) >= s.cfg.IdemMax {
-		// Evict expired keys first, then the oldest one.
-		var oldestK string
-		var oldestT time.Time
-		for k, e := range s.idem {
-			if s.now().Sub(e.at) > s.cfg.IdemTTL {
-				delete(s.idem, k)
-				continue
-			}
-			if oldestK == "" || e.at.Before(oldestT) {
-				oldestK, oldestT = k, e.at
-			}
-		}
-		if len(s.idem) >= s.cfg.IdemMax && oldestK != "" {
-			delete(s.idem, oldestK)
-		}
-	}
-	s.idem[key] = v
-}
-
 func (s *Server) appendRow(row map[string]any) error {
 	if s.cfg.OutPath == "" {
 		return nil
@@ -310,6 +304,10 @@ func (s *Server) appendRow(row map[string]any) error {
 	}
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
+	if s.cfg.OutPath == "-" { // stdout, for platforms that collect container logs
+		_, err := os.Stdout.Write(append(b, '\n'))
+		return err
+	}
 	f, err := os.OpenFile(s.cfg.OutPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
@@ -326,6 +324,9 @@ func (s *Server) metrics(w http.ResponseWriter) {
 	fmt.Fprintf(w, "# TYPE relay_rejected_total counter\nrelay_rejected_total %d\n", s.rejected.Load())
 	fmt.Fprintf(w, "# TYPE relay_idempotent_replays_total counter\nrelay_idempotent_replays_total %d\n", s.replays.Load())
 	fmt.Fprintf(w, "# TYPE relay_forward_failures_total counter\nrelay_forward_failures_total %d\n", s.forwardFailures.Load())
+	fmt.Fprintf(w, "# TYPE relay_shed_total counter\nrelay_shed_total %d\n", s.shed.Load())
+	fmt.Fprintf(w, "# TYPE relay_store_errors_total counter\nrelay_store_errors_total %d\n", s.storeErrors.Load())
+	s.latency.write(w)
 }
 
 // Sign returns the SignatureHeader value for body under secret.

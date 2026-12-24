@@ -1,0 +1,53 @@
+{{- if and (or .Values.database.existingSecret .Values.database.url) .Values.database.migrate }}
+# Runs before the new version starts. If it fails, the release stops and the old version stays up.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "go-relay.fullname" . }}-migrate
+  labels: {{- include "go-relay.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: go-relay-migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- if not .Values.serviceAccount.create }}
+      serviceAccountName: {{ include "go-relay.serviceAccount" . }} # exists before this hook runs
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [migrate]
+          env:
+            {{- with include "go-relay.databaseEnv" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          {{- with .Values.extraVolumeMounts }}
+          volumeMounts: {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.extraVolumes }}
+      volumes: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

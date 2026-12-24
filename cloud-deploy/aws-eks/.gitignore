@@ -1,0 +1,3 @@
+.generated/
+.generated.test/
+lab.auto.tfvars.json

@@ -1,0 +1,11 @@
+route:
+  receiver: default
+  group_by: [severity]
+  group_wait: 5s
+  group_interval: 1m
+  repeat_interval: 4h
+# If the database is down, "senders are getting errors" is the same incident. Page once.
+inhibit_rules:
+  - { source_matchers: [alertname="RelayStoreUnavailable"], target_matchers: [alertname=~"RelayErrorBudget.*"] }
+receivers:
+  - name: default # add slack_configs or pagerduty_configs here

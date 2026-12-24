@@ -1,0 +1,42 @@
+# Anonymous read-only access, for a local lab. kubectl -n ops port-forward svc/grafana 3000
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: grafana-provisioning }
+data:
+  datasource.yaml: |
+    apiVersion: 1
+    datasources: [{ name: Prometheus, uid: prom, type: prometheus, url: "http://prometheus:9090", isDefault: true, jsonData: { timeInterval: 5s } }]
+  dashboards.yaml: |
+    apiVersion: 1
+    providers: [{ name: relay, type: file, options: { path: /var/lib/dashboards } }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: grafana }
+spec:
+  selector: { matchLabels: { app: grafana } }
+  template:
+    metadata: { labels: { app: grafana } }
+    spec:
+      nodeSelector: { role: ops }
+      containers:
+        - name: grafana
+          image: grafana/grafana:13.4.1
+          env:
+            - { name: GF_AUTH_ANONYMOUS_ENABLED, value: "true" }
+            - { name: GF_AUTH_DISABLE_LOGIN_FORM, value: "true" }
+            - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
+            - { name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /var/lib/dashboards/dashboard.json }
+          ports: [{ name: http, containerPort: 3000 }]
+          readinessProbe: { httpGet: { path: /api/health, port: http }, periodSeconds: 3 }
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
+          volumeMounts:
+            - { name: provisioning, mountPath: /etc/grafana/provisioning/datasources/ds.yaml, subPath: datasource.yaml }
+            - { name: provisioning, mountPath: /etc/grafana/provisioning/dashboards/db.yaml, subPath: dashboards.yaml }
+            - { name: dashboard, mountPath: /var/lib/dashboards }
+      volumes: [{ name: provisioning, configMap: { name: grafana-provisioning } }, { name: dashboard, configMap: { name: grafana-dashboard } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: grafana }
+spec: { selector: { app: grafana }, ports: [{ port: 3000, targetPort: http }] }

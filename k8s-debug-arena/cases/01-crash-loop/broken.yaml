@@ -1,0 +1,29 @@
+# expect: settings does not become ready
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: settings }
+data:
+  settings.ini: |
+    mode=live
+    region=us-west
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: settings }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: settings } }
+  template:
+    metadata: { labels: { app: settings } }
+    spec:
+      containers:
+        - name: settings
+          image: registry.k8s.io/e2e-test-images/agnhost:2.59
+          command: [sh, -c]
+          args:
+            - |
+              grep -q '^mode=' /etc/settings/config.ini || { echo "FATAL /etc/settings/config.ini: no mode set" >&2; exit 1; }
+              exec /agnhost netexec --http-port=8080
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 2 }
+          volumeMounts: [{ name: config, mountPath: /etc/settings }]
+      volumes: [{ name: config, configMap: { name: settings } }]

@@ -2,6 +2,8 @@
 
 Built in December 2026 as a demonstration. **It has not been deployed to a live Google Cloud or AWS account**; everything below was validated without cloud credentials (see *Verified*).
 
+**Looking for Kubernetes?** [`aws-eks/`](aws-eks) runs several copies on EKS with RDS. This page covers the two managed runtimes, which need no cluster.
+
 The same container ([`go-relay/`](../go-relay), distroless, non-root) is described for two managed runtimes, with the same security posture on both:
 
 | Concern | Google Cloud (`gcp/`) | AWS (`aws/`) |
@@ -62,4 +64,4 @@ Checks `/health` 200, unsigned POST 401 (proves the secret is wired), signed POS
 ## Not done
 
 - No live deploy: no Google Cloud or AWS account was used, so there is no public service URL, and the commands above are untested against a real account.
-- The idempotency store is in memory per instance, so with more than one instance a repeated key can land elsewhere; a shared store (Redis, Firestore or DynamoDB) is the next step before relying on replays at scale.
+- The idempotency store is in memory per instance, so with more than one instance a repeated key can land elsewhere; set `DATABASE_URL` to share keys through PostgreSQL. [`aws-eks/`](aws-eks) does this; these two setups do not yet.

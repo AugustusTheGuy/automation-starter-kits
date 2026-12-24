@@ -38,3 +38,4 @@ build-*/
 *.tfstate
 *.tfstate.*
 *.tfplan
+!cpp-debug-arena/tasks/ledger-crash/*/customer.log
